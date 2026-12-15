@@ -19,6 +19,18 @@ Catálogo de componentes novos. Preencher conforme forem criados (nome, props, o
 | `StatPill` | `delta`, `texto`, `bomQuandoSobe` | selos de delta (+12%) |
 | `CountUp` | `valor`, `formatar` | números animados em KPIs |
 | `DeltaArrow` | `delta`, `bomQuandoSobe` (padrão `false` = custo) | variação de insumos/margens |
+| `ProgressRing` | `valor` (0–100), `tamanho`, `corLimiar` | DF%/DV% em Despesas |
+| `DropZone` | `onArquivo`, `arquivo`, `aceitar`, `titulo`, `subtitulo`, `grande` | Importações (hero + dialog) |
+
+## Layout e IA (src/components/layout, src/components/ai)
+
+| Componente | Props principais | Usado em |
+|---|---|---|
+| `FloatingSidebar` | `colapsado`, `onToggle`, `onAbrirBusca` | AppLayout (vidro, rail, drawer mobile) |
+| `Topbar` | `onAbrirBusca`, `onAbrirMenuMobile` | AppLayout |
+| `CommandPalette` | `aberto`, `onFechar` | AppLayout (Ctrl+K) |
+| `AuthShell` | `children` | login/cadastro/onboarding (painel de marca + vidro) |
+| `AiChatPanel` | — (global; abre via `EVENTO_ABRIR_ASSISTENTE`) | AppLayout; assistente de cadastro |
 
 ## Classes CSS do design system (src/index.css)
 

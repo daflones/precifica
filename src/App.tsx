@@ -8,17 +8,37 @@ import { AppLayout } from '@/components/layout/AppLayout'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { CadastroPage } from '@/features/auth/CadastroPage'
 import { OnboardingPage } from '@/features/onboarding/OnboardingPage'
-import { DashboardPage } from '@/features/dashboard/DashboardPage'
-import { ProdutosPage } from '@/features/produtos/ProdutosPage'
-import { PrePreparosPage } from '@/features/pre-preparos/PrePreparosPage'
-import { InsumosPage } from '@/features/insumos/InsumosPage'
-import { ImportacaoPage } from '@/features/importacao/ImportacaoPage'
-import { RevisaoImportacao } from '@/features/importacao/RevisaoImportacao'
-import { DespesasPage } from '@/features/despesas/DespesasPage'
-import { ProjecaoPage } from '@/features/projecao/ProjecaoPage'
-import { ConfiguracoesPage } from '@/features/configuracoes/ConfiguracoesPage'
 import { Salad } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
+
+// Code-splitting por rota: páginas pesadas (Recharts, tabelas) viram chunks.
+const DashboardPage = lazy(() =>
+  import('@/features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })),
+)
+const ProdutosPage = lazy(() =>
+  import('@/features/produtos/ProdutosPage').then((m) => ({ default: m.ProdutosPage })),
+)
+const PrePreparosPage = lazy(() =>
+  import('@/features/pre-preparos/PrePreparosPage').then((m) => ({ default: m.PrePreparosPage })),
+)
+const InsumosPage = lazy(() =>
+  import('@/features/insumos/InsumosPage').then((m) => ({ default: m.InsumosPage })),
+)
+const ImportacaoPage = lazy(() =>
+  import('@/features/importacao/ImportacaoPage').then((m) => ({ default: m.ImportacaoPage })),
+)
+const RevisaoImportacao = lazy(() =>
+  import('@/features/importacao/RevisaoImportacao').then((m) => ({ default: m.RevisaoImportacao })),
+)
+const DespesasPage = lazy(() =>
+  import('@/features/despesas/DespesasPage').then((m) => ({ default: m.DespesasPage })),
+)
+const ProjecaoPage = lazy(() =>
+  import('@/features/projecao/ProjecaoPage').then((m) => ({ default: m.ProjecaoPage })),
+)
+const ConfiguracoesPage = lazy(() =>
+  import('@/features/configuracoes/ConfiguracoesPage').then((m) => ({ default: m.ConfiguracoesPage })),
+)
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, retry: 1 } },
@@ -62,7 +82,8 @@ function RotaProtegida({ children }: { children: ReactNode }) {
 
 function Rotas() {
   return (
-    <Routes>
+    <Suspense fallback={<Carregando />}>
+      <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/cadastro" element={<CadastroPage />} />
       <Route path="/onboarding" element={<OnboardingPage />} />
@@ -86,8 +107,9 @@ function Rotas() {
         <Route path="projecao" element={<ProjecaoPage />} />
         <Route path="configuracoes" element={<ConfiguracoesPage />} />
       </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Suspense>
   )
 }
 
