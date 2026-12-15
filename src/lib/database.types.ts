@@ -14,6 +14,59 @@ export type Database = {
   }
   precifica: {
     Tables: {
+      atividade: {
+        Row: {
+          criado_em: string
+          criado_por: string | null
+          detalhes: Json | null
+          id: string
+          restaurante_id: string
+          tipo: string
+          titulo: string
+        }
+        ComputedFields: never
+        Insert: {
+          criado_em?: string
+          criado_por?: string | null
+          detalhes?: Json | null
+          id?: string
+          restaurante_id: string
+          tipo: string
+          titulo: string
+        }
+        Update: {
+          criado_em?: string
+          criado_por?: string | null
+          detalhes?: Json | null
+          id?: string
+          restaurante_id?: string
+          tipo?: string
+          titulo?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "atividade_restaurante_id_fkey"
+            columns: ["restaurante_id"]
+            isOneToOne: false
+            referencedRelation: "restaurantes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "atividade_restaurante_id_fkey"
+            columns: ["restaurante_id"]
+            isOneToOne: false
+            referencedRelation: "vw_dashboard_kpis"
+            referencedColumns: ["restaurante_id"]
+          },
+          {
+            foreignKeyName: "atividade_restaurante_id_fkey"
+            columns: ["restaurante_id"]
+            isOneToOne: false
+            referencedRelation: "vw_restaurante_indices"
+            referencedColumns: ["restaurante_id"]
+          },
+        ]
+      }
       canais_venda: {
         Row: {
           ativo: boolean
@@ -800,6 +853,47 @@ export type Database = {
             foreignKeyName: "importacoes_restaurante_id_fkey"
             columns: ["restaurante_id"]
             isOneToOne: false
+            referencedRelation: "vw_restaurante_indices"
+            referencedColumns: ["restaurante_id"]
+          },
+        ]
+      }
+      insights_cache: {
+        Row: {
+          gerado_em: string
+          insights: NonNullable<Json>
+          restaurante_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          gerado_em?: string
+          insights: NonNullable<Json>
+          restaurante_id: string
+        }
+        Update: {
+          gerado_em?: string
+          insights?: NonNullable<Json>
+          restaurante_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "insights_cache_restaurante_id_fkey"
+            columns: ["restaurante_id"]
+            isOneToOne: true
+            referencedRelation: "restaurantes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "insights_cache_restaurante_id_fkey"
+            columns: ["restaurante_id"]
+            isOneToOne: true
+            referencedRelation: "vw_dashboard_kpis"
+            referencedColumns: ["restaurante_id"]
+          },
+          {
+            foreignKeyName: "insights_cache_restaurante_id_fkey"
+            columns: ["restaurante_id"]
+            isOneToOne: true
             referencedRelation: "vw_restaurante_indices"
             referencedColumns: ["restaurante_id"]
           },

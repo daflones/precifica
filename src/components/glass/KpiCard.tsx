@@ -1,6 +1,6 @@
 import { Line, LineChart, ResponsiveContainer } from 'recharts'
 import type { LucideIcon } from 'lucide-react'
-import { GlassCard } from './GlassCard'
+import { GlassCard, type GlassCardProps } from './GlassCard'
 import { CountUp } from './CountUp'
 import { StatPill } from './StatPill'
 import { cn } from '@/lib/utils'
@@ -20,6 +20,7 @@ export function KpiCard({
   sparkline,
   sparkCor = '#2a8462',
   className,
+  ...props
 }: {
   rotulo: string
   valor: number | null | undefined
@@ -32,10 +33,10 @@ export function KpiCard({
   sparkline?: number[]
   sparkCor?: string
   className?: string
-}) {
+} & GlassCardProps) {
   const dados = sparkline?.map((v, i) => ({ i, v }))
   return (
-    <GlassCard interativo padding="md" className={cn('relative overflow-hidden', className)}>
+    <GlassCard interativo padding="md" className={cn('relative overflow-hidden', className)} {...props}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{rotulo}</p>

@@ -1,15 +1,20 @@
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
+import { motion } from 'motion/react'
 import {
-  LayoutDashboard, TrendingUp, TrendingDown, AlertTriangle, Package,
-  UtensilsCrossed, CircleAlert, BadgePercent, BarChart3,
+  TrendingUp, TrendingDown, AlertTriangle, Package,
+  UtensilsCrossed, CircleAlert, BadgePercent, BarChart3, Activity,
+  Sparkles, RefreshCw, FileUp, FileText, Receipt, PackagePlus,
+  CheckCircle2, XCircle, Store,
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useRestaurante } from '@/hooks/useRestaurante'
-import { PageHeader } from '@/components/ui/page-header'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { useAuth } from '@/lib/auth'
+import { GlassCard, GlassPanel, KpiCard, DeltaArrow, AnimatedButton } from '@/components/glass'
 import { Badge } from '@/components/ui/badge'
-import { moeda, numero, percentual, tempoRelativo } from '@/lib/formatadores'
+import { toast } from 'sonner'
+import { moeda, percentual, tempoRelativo } from '@/lib/formatadores'
 import { curvaABC } from '@/lib/calculos'
 
 type Kpis = {
@@ -33,73 +38,150 @@ type ProdutoView = {
 type InsumoRow = { id: string; nome: string; custo_unitario: number | null; preco_compra: number | null; qtd_por_embalagem: number | null; fator_correcao: number | null }
 type Variacao = { insumo_id: string | null; nome: string | null; variacao_pct: number | null; custo_unitario: number | null; preco_atualizado_em: string | null }
 type Desatualizado = { insumo_id: string | null; nome: string | null; dias_sem_atualizar: number | null }
+type Atividade = { id: string; tipo: string; titulo: string; detalhes: Record<string, unknown> | null; criado_em: string }
+type Insight = { titulo: string; texto: string; tom: 'verde' | 'ambar' | 'vermelho' }
+
+const iconesAtividade: Record<string, typeof Activity> = {
+  insumo_criado: PackagePlus,
+  insumo_preco: Package,
+  importacao_iniciada: FileUp,
+  importacao_revisao: FileText,
+  importacao_confirmada: CheckCircle2,
+  importacao_erro: XCircle,
+  produto_criado: UtensilsCrossed,
+  despesa_criada: Receipt,
+}
+
+function saudacao() {
+  const h = new Date().getHours()
+  if (h < 12) return 'Bom dia'
+  if (h < 18) return 'Boa tarde'
+  return 'Boa noite'
+}
+
+const container = { animate: { transition: { staggerChildren: 0.05 } } }
+const item = {
+  initial: { opacity: 0, y: 12 },
+  animate: { opacity: 1, y: 0, transition: { type: 'spring' as const, stiffness: 300, damping: 28 } },
+}
 
 export function DashboardPage() {
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const { data: restaurante } = useRestaurante()
+  const { session } = useAuth()
+  const [gerandoInsights, setGerandoInsights] = useState(false)
+  const rid = restaurante?.id
 
   const { data: kpis } = useQuery({
-    queryKey: ['dashboard-kpis', restaurante?.id],
-    enabled: Boolean(restaurante?.id),
+    queryKey: ['dashboard-kpis', rid],
+    enabled: Boolean(rid),
     queryFn: async () => {
-      const { data } = await supabase.from('vw_dashboard_kpis').select('*').eq('restaurante_id', restaurante!.id).single()
+      const { data } = await supabase.from('vw_dashboard_kpis').select('*').eq('restaurante_id', rid!).single()
       return data as Kpis
     },
   })
 
   const { data: indices } = useQuery({
-    queryKey: ['restaurante-indices', restaurante?.id],
-    enabled: Boolean(restaurante?.id),
+    queryKey: ['restaurante-indices', rid],
+    enabled: Boolean(rid),
     queryFn: async () => {
-      const { data } = await supabase.from('vw_restaurante_indices').select('*').eq('restaurante_id', restaurante!.id).single()
+      const { data } = await supabase.from('vw_restaurante_indices').select('*').eq('restaurante_id', rid!).single()
       return data as any
     },
   })
 
   const { data: produtos } = useQuery({
-    queryKey: ['produtos-precificacao', restaurante?.id],
-    enabled: Boolean(restaurante?.id),
+    queryKey: ['produtos-precificacao', rid],
+    enabled: Boolean(rid),
     queryFn: async (): Promise<ProdutoView[]> => {
-      const { data } = await supabase.from('vw_produtos_precificacao' as never).select('*').eq('restaurante_id', restaurante!.id) as unknown as { data: ProdutoView[] }
+      const { data } = await supabase.from('vw_produtos_precificacao' as never).select('*').eq('restaurante_id', rid!) as unknown as { data: ProdutoView[] }
       return data ?? []
     },
   })
 
   const { data: categorias } = useQuery({
-    queryKey: ['categorias-produto', restaurante?.id],
-    enabled: Boolean(restaurante?.id),
+    queryKey: ['categorias-produto', rid],
+    enabled: Boolean(rid),
     queryFn: async () => {
-      const { data } = await supabase.from('categorias').select('id, nome').eq('restaurante_id', restaurante!.id).eq('tipo', 'produto')
+      const { data } = await supabase.from('categorias').select('id, nome').eq('restaurante_id', rid!).eq('tipo', 'produto')
       return data ?? []
     },
   })
 
   const { data: insumos } = useQuery({
-    queryKey: ['insumos-custo', restaurante?.id],
-    enabled: Boolean(restaurante?.id),
+    queryKey: ['insumos-custo', rid],
+    enabled: Boolean(rid),
     queryFn: async (): Promise<InsumoRow[]> => {
-      const { data } = await supabase.from('insumos').select('id, nome, custo_unitario, preco_compra, qtd_por_embalagem, fator_correcao').eq('restaurante_id', restaurante!.id).eq('ativo', true)
+      const { data } = await supabase.from('insumos').select('id, nome, custo_unitario, preco_compra, qtd_por_embalagem, fator_correcao').eq('restaurante_id', rid!).eq('ativo', true)
       return data ?? []
     },
   })
 
   const { data: variacoes } = useQuery({
-    queryKey: ['insumos-variacao', restaurante?.id],
-    enabled: Boolean(restaurante?.id),
+    queryKey: ['insumos-variacao', rid],
+    enabled: Boolean(rid),
     queryFn: async (): Promise<Variacao[]> => {
-      const { data } = await supabase.from('vw_insumos_variacao').select('insumo_id, nome, variacao_pct, custo_unitario, preco_atualizado_em').eq('restaurante_id', restaurante!.id).order('variacao_pct', { ascending: false, nullsFirst: false }).limit(8)
+      const { data } = await supabase.from('vw_insumos_variacao').select('insumo_id, nome, variacao_pct, custo_unitario, preco_atualizado_em').eq('restaurante_id', rid!).order('variacao_pct', { ascending: false, nullsFirst: false }).limit(8)
       return data ?? []
     },
   })
 
   const { data: desatualizados } = useQuery({
-    queryKey: ['insumos-desatualizados', restaurante?.id],
-    enabled: Boolean(restaurante?.id),
+    queryKey: ['insumos-desatualizados', rid],
+    enabled: Boolean(rid),
     queryFn: async (): Promise<Desatualizado[]> => {
-      const { data } = await supabase.from('vw_insumos_desatualizados').select('insumo_id, nome, dias_sem_atualizar').eq('restaurante_id', restaurante!.id).order('dias_sem_atualizar', { ascending: false }).limit(5)
+      const { data } = await supabase.from('vw_insumos_desatualizados').select('insumo_id, nome, dias_sem_atualizar').eq('restaurante_id', rid!).order('dias_sem_atualizar', { ascending: false }).limit(5)
       return data ?? []
     },
   })
+
+  const { data: atividade } = useQuery({
+    queryKey: ['atividade', rid],
+    enabled: Boolean(rid),
+    queryFn: async (): Promise<Atividade[]> => {
+      const { data } = await supabase.from('atividade').select('id, tipo, titulo, detalhes, criado_em').eq('restaurante_id', rid!).order('criado_em', { ascending: false }).limit(12)
+      return (data ?? []) as Atividade[]
+    },
+  })
+
+  const { data: insightsCache } = useQuery({
+    queryKey: ['insights-cache', rid],
+    enabled: Boolean(rid),
+    queryFn: async () => {
+      const { data } = await supabase.from('insights_cache').select('insights, gerado_em').eq('restaurante_id', rid!).maybeSingle()
+      return data as { insights: Insight[]; gerado_em: string } | null
+    },
+  })
+
+  // feed em tempo real
+  useEffect(() => {
+    if (!rid) return
+    const canal = supabase
+      .channel(`atividade-${rid}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'precifica', table: 'atividade', filter: `restaurante_id=eq.${rid}` }, () => {
+        queryClient.invalidateQueries({ queryKey: ['atividade', rid] })
+      })
+      .subscribe()
+    return () => {
+      supabase.removeChannel(canal)
+    }
+  }, [rid, queryClient])
+
+  const gerarInsights = async () => {
+    setGerandoInsights(true)
+    try {
+      const { data, error } = await supabase.functions.invoke('insights-dashboard', { body: { regenerar: true } })
+      if (error) throw error
+      if (data?.error) throw new Error(data.error)
+      queryClient.invalidateQueries({ queryKey: ['insights-cache', rid] })
+      toast.success('Análise atualizada')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Falha ao gerar análise')
+    } finally {
+      setGerandoInsights(false)
+    }
+  }
 
   const comPreco = (produtos ?? []).filter((p) => (p.preco_praticado ?? 0) > 0)
   const risco = comPreco
@@ -110,20 +192,17 @@ export function DashboardPage() {
     .filter((p) => p.lucro_liquido_pct != null)
     .sort((a, b) => (b.lucro_liquido_pct ?? 0) - (a.lucro_liquido_pct ?? 0))
     .slice(0, 5)
-  // sugestão de promoção: margem de contribuição alta → há espaço para desconto
   const promocoes = comPreco
     .filter((p) => (p.margem_contribuicao_pct ?? 0) >= 60 && p.status === 'ok')
     .sort((a, b) => (b.margem_contribuicao_pct ?? 0) - (a.margem_contribuicao_pct ?? 0))
     .slice(0, 5)
 
-  // curva ABC de insumos por valor de compra (proxy de importância)
   const curva = curvaABC(
     (insumos ?? [])
       .map((i) => ({ ...i, valor: (i.preco_compra ?? 0) * (i.qtd_por_embalagem ?? 1) * (i.fator_correcao ?? 1) }))
       .filter((i) => i.valor > 0)
   ).slice(0, 8)
 
-  // margem por categoria
   const margemCategoria = (() => {
     const map = new Map<string, { soma: number; n: number }>()
     for (const p of comPreco) {
@@ -140,227 +219,347 @@ export function DashboardPage() {
   })()
 
   const alertas: { texto: string; para: string; tom: 'vermelho' | 'ambar' | 'azul' }[] = []
-  if ((kpis?.produtos_abaixo_meta ?? 0) > 0) alertas.push({ texto: `${kpis!.produtos_abaixo_meta} produto(s) abaixo da meta de lucro`, para: '/produtos', tom: 'vermelho' })
+  if ((kpis?.produtos_abaixo_meta ?? 0) > 0) alertas.push({ texto: `${kpis!.produtos_abaixo_meta} produto(s) abaixo da meta`, para: '/produtos', tom: 'vermelho' })
   if ((kpis?.produtos_incompletos ?? 0) > 0) alertas.push({ texto: `${kpis!.produtos_incompletos} produto(s) sem ficha ou preço`, para: '/produtos', tom: 'ambar' })
   if ((desatualizados?.length ?? 0) > 0) alertas.push({ texto: `${desatualizados!.length} insumo(s) com preço desatualizado`, para: '/insumos', tom: 'azul' })
   const variacaoAlta = (variacoes ?? []).filter((v) => (v.variacao_pct ?? 0) > 10)
   if (variacaoAlta.length > 0) alertas.push({ texto: `${variacaoAlta.length} insumo(s) com alta acima de 10%`, para: '/insumos', tom: 'vermelho' })
 
   const vazio = (produtos ?? []).length === 0
+  const nomeUsuario = session?.user?.user_metadata?.nome ?? restaurante?.nome ?? ''
+  const insights = insightsCache?.insights ?? []
+  const semInsights = !insightsCache
 
   return (
-    <div className="space-y-6">
-      <PageHeader titulo="Dashboard" descricao={restaurante?.nome ? `Visão geral de ${restaurante.nome}` : 'Visão geral do seu negócio'} icon={LayoutDashboard} />
+    <motion.div variants={container} initial="initial" animate="animate" className="space-y-6">
+      {/* saudação */}
+      <motion.div variants={item} className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight text-verde-950 md:text-3xl">
+            {saudacao()}{nomeUsuario ? `, ${nomeUsuario}` : ''}
+          </h2>
+          <p className="mt-1 text-sm text-slate-500">
+            {restaurante?.nome ? `Visão geral de ${restaurante.nome} · ` : ''}
+            {new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <AnimatedButton variante="contorno" tamanho="sm" onClick={() => navigate('/importacoes?tipo=nota_fiscal')}>
+            <FileUp className="h-3.5 w-3.5" /> Importar nota
+          </AnimatedButton>
+          <AnimatedButton tamanho="sm" onClick={() => navigate('/produtos?novo=1')}>
+            <UtensilsCrossed className="h-3.5 w-3.5" /> Novo produto
+          </AnimatedButton>
+        </div>
+      </motion.div>
 
+      {/* alertas acionáveis */}
       {alertas.length > 0 && (
-        <div className="flex flex-wrap gap-2">
+        <motion.div variants={item} className="flex flex-wrap gap-2">
           {alertas.map((a, i) => (
             <button key={i} onClick={() => navigate(a.para)}
-              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-                a.tom === 'vermelho' ? 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
-                : a.tom === 'ambar' ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                : 'border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100'
+              className={`glass-subtle inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all hover:scale-[1.03] ${
+                a.tom === 'vermelho' ? 'text-red-700'
+                : a.tom === 'ambar' ? 'text-amber-800'
+                : 'text-sky-700'
               }`}>
               <CircleAlert className="h-3.5 w-3.5" /> {a.texto}
             </button>
           ))}
-        </div>
+        </motion.div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-        <KpiCard titulo="Produtos" valor={numero(kpis?.qtd_produtos)} icon={UtensilsCrossed} onClick={() => navigate('/produtos')} />
-        <KpiCard titulo="Margem média" valor={percentual(kpis?.margem_media_pct)} icon={TrendingUp} destaque="verde" onClick={() => navigate('/produtos')} />
-        <KpiCard titulo="CMV médio" valor={percentual(kpis?.cmv_medio_pct)} icon={TrendingDown} destaque="ambar" onClick={() => navigate('/produtos')} />
-        <KpiCard titulo="Abaixo da meta" valor={numero(kpis?.produtos_abaixo_meta)} icon={AlertTriangle} destaque={(kpis?.produtos_abaixo_meta ?? 0) > 0 ? 'vermelho' : 'verde'} onClick={() => navigate('/produtos')} />
-        <KpiCard titulo="Incompletos" valor={numero(kpis?.produtos_incompletos)} icon={Package} destaque={(kpis?.produtos_incompletos ?? 0) > 0 ? 'ambar' : 'verde'} onClick={() => navigate('/produtos')} />
-      </div>
+      {/* KPIs */}
+      <motion.div variants={item} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+        <KpiCard rotulo="Produtos" valor={kpis?.qtd_produtos} icone={UtensilsCrossed} className="cursor-pointer" onClick={() => navigate('/produtos')} />
+        <KpiCard rotulo="Margem média" valor={kpis?.margem_media_pct} formatar={(v) => `${v.toFixed(1).replace('.', ',')}%`} icone={TrendingUp} className="cursor-pointer" onClick={() => navigate('/produtos')} />
+        <KpiCard rotulo="CMV médio" valor={kpis?.cmv_medio_pct} formatar={(v) => `${v.toFixed(1).replace('.', ',')}%`} icone={TrendingDown} sparkCor="#d97706" className="cursor-pointer" onClick={() => navigate('/produtos')} />
+        <KpiCard rotulo="Abaixo da meta" valor={kpis?.produtos_abaixo_meta} icone={AlertTriangle} sparkCor="#dc2626" className="cursor-pointer" onClick={() => navigate('/produtos')} />
+        <KpiCard rotulo="Incompletos" valor={kpis?.produtos_incompletos} icone={Package} className="cursor-pointer" onClick={() => navigate('/produtos')} />
+      </motion.div>
 
-      <div className="grid gap-4 md:grid-cols-3">
-        <Card className="cursor-pointer" onClick={() => navigate('/despesas')}>
-          <CardContent className="pt-6">
-            <p className="text-xs font-medium text-slate-500">Faturamento médio</p>
-            <p className="mt-1 text-2xl font-bold text-verde-950">{moeda(indices?.faturamento_medio_mensal)}</p>
-            <p className="mt-1 text-xs text-slate-500">mês</p>
-          </CardContent>
-        </Card>
-        <Card className="cursor-pointer" onClick={() => navigate('/despesas')}>
-          <CardContent className="pt-6">
-            <p className="text-xs font-medium text-slate-500">DF% (despesas fixas)</p>
-            <p className="mt-1 text-2xl font-bold text-verde-950">{percentual(indices?.df_pct)}</p>
-            <p className="mt-1 text-xs text-slate-500">sobre faturamento</p>
-          </CardContent>
-        </Card>
-        <Card className="cursor-pointer" onClick={() => navigate('/despesas')}>
-          <CardContent className="pt-6">
-            <p className="text-xs font-medium text-slate-500">Markup base</p>
-            <p className="mt-1 text-2xl font-bold text-ambar-600">{indices?.markup_base ? `${indices.markup_base.toFixed(2)}×` : '—'}</p>
-            <p className="mt-1 text-xs text-slate-500">meta: {percentual(indices?.meta_lucro_pct)}</p>
-          </CardContent>
-        </Card>
-      </div>
+      {/* financeiro + IA */}
+      <motion.div variants={item} className="grid gap-4 lg:grid-cols-3">
+        <GlassCard className="grid grid-cols-3 gap-3">
+          <button onClick={() => navigate('/despesas')} className="rounded-2xl p-3 text-left transition-colors hover:bg-white/50">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Faturamento</p>
+            <p className="mt-1 text-xl font-bold text-verde-950 tnum">{moeda(indices?.faturamento_medio_mensal)}</p>
+            <p className="text-[11px] text-slate-500">médio/mês</p>
+          </button>
+          <button onClick={() => navigate('/despesas')} className="rounded-2xl p-3 text-left transition-colors hover:bg-white/50">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">DF%</p>
+            <p className="mt-1 text-xl font-bold text-verde-950 tnum">{percentual(indices?.df_pct)}</p>
+            <p className="text-[11px] text-slate-500">despesas fixas</p>
+          </button>
+          <button onClick={() => navigate('/despesas')} className="rounded-2xl p-3 text-left transition-colors hover:bg-white/50">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Markup base</p>
+            <p className="mt-1 text-xl font-bold text-ambar-600 tnum">{indices?.markup_base ? `${Number(indices.markup_base).toFixed(2)}×` : '—'}</p>
+            <p className="text-[11px] text-slate-500">meta {percentual(indices?.meta_lucro_pct)}</p>
+          </button>
+        </GlassCard>
+
+        <GlassPanel variante="dark" className="lg:col-span-2">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <div className="rounded-xl bg-ambar-500/20 p-1.5 ring-1 ring-ambar-400/30">
+                <Sparkles className="h-4 w-4 text-ambar-400" />
+              </div>
+              <h3 className="text-sm font-semibold text-white">Insights da IA</h3>
+            </div>
+            <button
+              onClick={gerarInsights}
+              disabled={gerandoInsights}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-verde-100/80 transition-colors hover:bg-white/15 hover:text-white disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${gerandoInsights ? 'animate-spin' : ''}`} />
+              {semInsights ? 'Gerar análise' : 'Atualizar'}
+            </button>
+          </div>
+          <div className="mt-3 space-y-2.5">
+            {insights.length > 0 ? (
+              insights.map((ins, i) => (
+                <div key={i} className="flex gap-2.5 rounded-xl bg-white/5 px-3 py-2.5 ring-1 ring-white/5">
+                  <span
+                    className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${
+                      ins.tom === 'vermelho' ? 'bg-red-400' : ins.tom === 'verde' ? 'bg-verde-600' : 'bg-ambar-400'
+                    }`}
+                  />
+                  <div>
+                    <p className="text-xs font-semibold text-white">{ins.titulo}</p>
+                    <p className="mt-0.5 text-xs leading-relaxed text-verde-100/60">{ins.texto}</p>
+                  </div>
+                </div>
+              ))
+            ) : (
+              <p className="py-3 text-xs text-verde-100/50">
+                {gerandoInsights ? 'Analisando seus dados…' : 'Toque em "Gerar análise" para receber recomendações sobre margens, custos e preços.'}
+              </p>
+            )}
+            {insightsCache && (
+              <p className="text-[10px] text-verde-100/30">Gerado {tempoRelativo(insightsCache.gerado_em)}</p>
+            )}
+          </div>
+        </GlassPanel>
+      </motion.div>
 
       {vazio ? (
-        <Card>
-          <CardContent className="py-12 text-center">
-            <UtensilsCrossed className="mx-auto h-10 w-10 text-slate-300" />
-            <p className="mt-3 font-medium text-verde-950">Comece cadastrando seus dados</p>
-            <p className="mt-1 text-sm text-slate-500">Cadastre insumos ou importe uma nota fiscal, depois monte produtos.</p>
-            <div className="mt-4 flex justify-center gap-2">
-              <button className="rounded-lg bg-verde-800 px-4 py-2 text-sm font-medium text-white hover:bg-verde-700" onClick={() => navigate('/insumos')}>Cadastrar insumos</button>
-              <button className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50" onClick={() => navigate('/importacoes')}>Importar nota</button>
+        <motion.div variants={item}>
+          <GlassCard padding="lg" className="text-center">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-3xl bg-verde-100/70 float-y">
+              <Store className="h-8 w-8 text-verde-700" />
             </div>
-          </CardContent>
-        </Card>
+            <p className="mt-4 text-lg font-semibold text-verde-950">Comece cadastrando seus dados</p>
+            <p className="mx-auto mt-1 max-w-sm text-sm text-slate-500">
+              Cadastre insumos ou importe uma nota fiscal, depois monte produtos para ver margens e preços sugeridos.
+            </p>
+            <div className="mt-5 flex justify-center gap-2">
+              <AnimatedButton onClick={() => navigate('/insumos')}>
+                <PackagePlus className="h-4 w-4" /> Cadastrar insumos
+              </AnimatedButton>
+              <AnimatedButton variante="secundario" glow onClick={() => navigate('/importacoes')}>
+                <FileUp className="h-4 w-4" /> Importar nota
+              </AnimatedButton>
+            </div>
+          </GlassCard>
+        </motion.div>
       ) : (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <Card>
-            <CardHeader><CardTitle className="text-base">Produtos em risco</CardTitle></CardHeader>
-            <CardContent>
-              {risco.length > 0 ? (
-                <div className="divide-y divide-slate-100">
-                  {risco.map((p) => (
-                    <button key={p.produto_id} className="flex w-full items-center justify-between py-3 text-left hover:bg-slate-50 -mx-2 px-2 rounded" onClick={() => navigate(`/produtos/${p.produto_id}`)}>
-                      <div>
-                        <p className="text-sm font-medium text-verde-950">{p.nome}</p>
-                        <p className="text-xs text-slate-500">{p.preco_praticado ? `Praticado ${moeda(p.preco_praticado)} · ` : ''}Custo {moeda(p.custo_porcao)}</p>
-                      </div>
-                      <Badge tom={p.status === 'abaixo_meta' ? 'vermelho' : 'ambar'}>{p.status === 'abaixo_meta' ? 'Abaixo da meta' : 'Sem preço'}</Badge>
-                    </button>
-                  ))}
+        <div className="grid gap-4 xl:grid-cols-3">
+          {/* coluna principal */}
+          <div className="grid gap-4 xl:col-span-2">
+            <motion.div variants={item}>
+              <GlassCard>
+                <div className="mb-2 flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-verde-950">Produtos em risco</h3>
+                  <button className="text-xs font-medium text-verde-800 hover:underline" onClick={() => navigate('/produtos')}>Ver produtos</button>
                 </div>
-              ) : (
-                <p className="py-6 text-center text-sm text-slate-500">Nenhum produto em risco.</p>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader><CardTitle className="text-base">Maiores margens</CardTitle></CardHeader>
-            <CardContent>
-              {maioresMargens.length > 0 ? (
-                <div className="divide-y divide-slate-100">
-                  {maioresMargens.map((p) => (
-                    <button key={p.produto_id} className="flex w-full items-center justify-between py-3 text-left hover:bg-slate-50 -mx-2 px-2 rounded" onClick={() => navigate(`/produtos/${p.produto_id}`)}>
-                      <div>
-                        <p className="text-sm font-medium text-verde-950">{p.nome}</p>
-                        <p className="text-xs text-slate-500">{p.preco_praticado ? moeda(p.preco_praticado) : '—'}</p>
-                      </div>
-                      <span className="text-sm font-semibold text-verde-700">{percentual(p.lucro_liquido_pct)}</span>
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <p className="py-6 text-center text-sm text-slate-500">Cadastre produtos para ver margens.</p>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader><CardTitle className="flex items-center gap-2 text-base"><BadgePercent className="h-4 w-4 text-ambar-600" /> Sugeridos para promoção</CardTitle></CardHeader>
-            <CardContent>
-              {promocoes.length > 0 ? (
-                <div className="divide-y divide-slate-100">
-                  {promocoes.map((p) => (
-                    <button key={p.produto_id} className="flex w-full items-center justify-between py-3 text-left hover:bg-slate-50 -mx-2 px-2 rounded" onClick={() => navigate(`/produtos/${p.produto_id}`)}>
-                      <div>
-                        <p className="text-sm font-medium text-verde-950">{p.nome}</p>
-                        <p className="text-xs text-slate-500">Margem contrib. {percentual(p.margem_contribuicao_pct)}</p>
-                      </div>
-                      <Badge tom="ambar">{p.preco_praticado ? moeda(p.preco_praticado) : '—'}</Badge>
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <p className="py-6 text-center text-sm text-slate-500">Nenhum produto com margem suficiente para promoção.</p>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader><CardTitle className="text-base">Margem por categoria</CardTitle></CardHeader>
-            <CardContent>
-              {margemCategoria.length > 0 ? (
-                <div className="space-y-3">
-                  {margemCategoria.map((c) => (
-                    <div key={c.nome} className="flex items-center justify-between">
-                      <span className="text-sm text-slate-600">{c.nome}</span>
-                      <div className="flex items-center gap-2">
-                        <div className="h-2 w-24 rounded-full bg-slate-100 overflow-hidden">
-                          <div className="h-full bg-verde-600 rounded-full" style={{ width: `${Math.min(100, Math.max(0, c.margem))}%` }} />
-                        </div>
-                        <span className="w-14 text-right text-sm font-semibold">{percentual(c.margem)}</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="py-6 text-center text-sm text-slate-500">Sem dados de margem por categoria.</p>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <CardTitle className="flex items-center gap-2 text-base"><BarChart3 className="h-4 w-4 text-verde-700" /> Curva ABC de insumos</CardTitle>
-              <button className="text-xs font-medium text-verde-800 hover:underline" onClick={() => navigate('/insumos')}>Ver insumos</button>
-            </CardHeader>
-            <CardContent>
-              {curva.length > 0 ? (
-                <div className="divide-y divide-slate-100">
-                  {curva.map((i) => (
-                    <div key={i.id} className="flex items-center justify-between py-2.5">
-                      <div className="flex items-center gap-2">
-                        <Badge tom={i.classe === 'A' ? 'verde' : i.classe === 'B' ? 'ambar' : 'padrao'}>{i.classe}</Badge>
-                        <p className="text-sm font-medium">{i.nome}</p>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-sm font-semibold">{moeda(i.valor)}</p>
-                        <p className="text-xs text-slate-500">até {i.pctAcumulado.toFixed(0)}%</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="py-6 text-center text-sm text-slate-500">Cadastre insumos para ver a curva ABC.</p>
-              )}
-            </CardContent>
-          </Card>
-
-          <div className="grid gap-6">
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between">
-                <CardTitle className="text-base">Variação de insumos</CardTitle>
-                <button className="text-xs font-medium text-verde-800 hover:underline" onClick={() => navigate('/insumos')}>Ver todos</button>
-              </CardHeader>
-              <CardContent>
-                {variacoes && variacoes.length > 0 ? (
-                  <div className="divide-y divide-slate-100">
-                    {variacoes.map((v) => (
-                      <div key={v.insumo_id} className="flex items-center justify-between py-2.5">
+                {risco.length > 0 ? (
+                  <div className="divide-y divide-slate-200/50">
+                    {risco.map((p) => (
+                      <button key={p.produto_id} className="-mx-2 flex w-full items-center justify-between rounded-xl px-2 py-3 text-left transition-colors hover:bg-white/60" onClick={() => navigate(`/produtos/${p.produto_id}`)}>
                         <div>
-                          <p className="text-sm font-medium">{v.nome}</p>
-                          <p className="text-xs text-slate-500">{tempoRelativo(v.preco_atualizado_em)}</p>
+                          <p className="text-sm font-medium text-verde-950">{p.nome}</p>
+                          <p className="text-xs text-slate-500">{p.preco_praticado ? `Praticado ${moeda(p.preco_praticado)} · ` : ''}Custo {moeda(p.custo_porcao)}</p>
                         </div>
-                        <span className={`text-sm font-semibold ${(v.variacao_pct ?? 0) > 0 ? 'text-red-600' : (v.variacao_pct ?? 0) < 0 ? 'text-verde-700' : 'text-slate-500'}`}>
-                          {(v.variacao_pct ?? 0) > 0 ? '+' : ''}{(v.variacao_pct ?? 0).toFixed(1).replace('.', ',')}%
-                        </span>
+                        <Badge tom={p.status === 'abaixo_meta' ? 'vermelho' : 'ambar'}>{p.status === 'abaixo_meta' ? 'Abaixo da meta' : 'Sem preço'}</Badge>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="py-6 text-center text-sm text-slate-500">Nenhum produto em risco.</p>
+                )}
+              </GlassCard>
+            </motion.div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <motion.div variants={item}>
+                <GlassCard className="h-full">
+                  <h3 className="mb-2 text-sm font-semibold text-verde-950">Maiores margens</h3>
+                  {maioresMargens.length > 0 ? (
+                    <div className="divide-y divide-slate-200/50">
+                      {maioresMargens.map((p) => (
+                        <button key={p.produto_id} className="-mx-2 flex w-full items-center justify-between rounded-xl px-2 py-2.5 text-left transition-colors hover:bg-white/60" onClick={() => navigate(`/produtos/${p.produto_id}`)}>
+                          <div>
+                            <p className="text-sm font-medium text-verde-950">{p.nome}</p>
+                            <p className="text-xs text-slate-500">{p.preco_praticado ? moeda(p.preco_praticado) : '—'}</p>
+                          </div>
+                          <span className="text-sm font-semibold text-verde-700 tnum">{percentual(p.lucro_liquido_pct)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="py-6 text-center text-sm text-slate-500">Cadastre produtos para ver margens.</p>
+                  )}
+                </GlassCard>
+              </motion.div>
+
+              <motion.div variants={item}>
+                <GlassCard className="h-full">
+                  <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-verde-950">
+                    <BadgePercent className="h-4 w-4 text-ambar-600" /> Sugeridos para promoção
+                  </h3>
+                  {promocoes.length > 0 ? (
+                    <div className="divide-y divide-slate-200/50">
+                      {promocoes.map((p) => (
+                        <button key={p.produto_id} className="-mx-2 flex w-full items-center justify-between rounded-xl px-2 py-2.5 text-left transition-colors hover:bg-white/60" onClick={() => navigate(`/produtos/${p.produto_id}`)}>
+                          <div>
+                            <p className="text-sm font-medium text-verde-950">{p.nome}</p>
+                            <p className="text-xs text-slate-500">Margem contrib. {percentual(p.margem_contribuicao_pct)}</p>
+                          </div>
+                          <Badge tom="ambar">{p.preco_praticado ? moeda(p.preco_praticado) : '—'}</Badge>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="py-6 text-center text-sm text-slate-500">Nenhum produto com margem suficiente para promoção.</p>
+                  )}
+                </GlassCard>
+              </motion.div>
+            </div>
+
+            <motion.div variants={item}>
+              <GlassCard>
+                <h3 className="mb-3 text-sm font-semibold text-verde-950">Margem por categoria</h3>
+                {margemCategoria.length > 0 ? (
+                  <div className="space-y-3">
+                    {margemCategoria.map((c) => (
+                      <div key={c.nome} className="flex items-center justify-between gap-3">
+                        <span className="w-32 truncate text-sm text-slate-600">{c.nome}</span>
+                        <div className="flex flex-1 items-center gap-2">
+                          <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-200/60">
+                            <motion.div
+                              initial={{ width: 0 }}
+                              animate={{ width: `${Math.min(100, Math.max(0, c.margem))}%` }}
+                              transition={{ type: 'spring', stiffness: 120, damping: 22 }}
+                              className="h-full rounded-full bg-gradient-to-r from-verde-700 to-verde-600"
+                            />
+                          </div>
+                          <span className="w-14 text-right text-sm font-semibold tnum">{percentual(c.margem)}</span>
+                        </div>
                       </div>
                     ))}
                   </div>
                 ) : (
-                  <p className="py-6 text-center text-sm text-slate-500">Sem variações registradas.</p>
+                  <p className="py-6 text-center text-sm text-slate-500">Sem dados de margem por categoria.</p>
                 )}
-              </CardContent>
-            </Card>
+              </GlassCard>
+            </motion.div>
 
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between">
-                <CardTitle className="text-base">Insumos desatualizados</CardTitle>
-                <button className="text-xs font-medium text-verde-800 hover:underline" onClick={() => navigate('/insumos')}>Ver todos</button>
-              </CardHeader>
-              <CardContent>
-                {desatualizados && desatualizados.length > 0 ? (
-                  <div className="divide-y divide-slate-100">
+            <div className="grid gap-4 md:grid-cols-2">
+              <motion.div variants={item}>
+                <GlassCard className="h-full">
+                  <div className="mb-2 flex items-center justify-between">
+                    <h3 className="flex items-center gap-2 text-sm font-semibold text-verde-950">
+                      <BarChart3 className="h-4 w-4 text-verde-700" /> Curva ABC de insumos
+                    </h3>
+                    <button className="text-xs font-medium text-verde-800 hover:underline" onClick={() => navigate('/insumos')}>Ver insumos</button>
+                  </div>
+                  {curva.length > 0 ? (
+                    <div className="divide-y divide-slate-200/50">
+                      {curva.map((i) => (
+                        <div key={i.id} className="flex items-center justify-between py-2.5">
+                          <div className="flex items-center gap-2">
+                            <Badge tom={i.classe === 'A' ? 'verde' : i.classe === 'B' ? 'ambar' : 'padrao'}>{i.classe}</Badge>
+                            <p className="text-sm font-medium">{i.nome}</p>
+                          </div>
+                          <div className="text-right">
+                            <p className="text-sm font-semibold tnum">{moeda(i.valor)}</p>
+                            <p className="text-xs text-slate-500">até {i.pctAcumulado.toFixed(0)}%</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="py-6 text-center text-sm text-slate-500">Cadastre insumos para ver a curva ABC.</p>
+                  )}
+                </GlassCard>
+              </motion.div>
+
+              <motion.div variants={item}>
+                <GlassCard className="h-full">
+                  <div className="mb-2 flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-verde-950">Variação de insumos</h3>
+                    <button className="text-xs font-medium text-verde-800 hover:underline" onClick={() => navigate('/insumos')}>Ver todos</button>
+                  </div>
+                  {variacoes && variacoes.length > 0 ? (
+                    <div className="divide-y divide-slate-200/50">
+                      {variacoes.map((v) => (
+                        <div key={v.insumo_id} className="flex items-center justify-between py-2.5">
+                          <div>
+                            <p className="text-sm font-medium">{v.nome}</p>
+                            <p className="text-xs text-slate-500">{tempoRelativo(v.preco_atualizado_em)}</p>
+                          </div>
+                          <DeltaArrow delta={v.variacao_pct} />
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="py-6 text-center text-sm text-slate-500">Sem variações registradas.</p>
+                  )}
+                </GlassCard>
+              </motion.div>
+            </div>
+          </div>
+
+          {/* live feed + desatualizados */}
+          <div className="space-y-4">
+            <motion.div variants={item}>
+              <GlassCard className="max-h-[560px] overflow-hidden">
+                <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-verde-950">
+                  <Activity className="h-4 w-4 text-verde-700" /> Atividade recente
+                </h3>
+                <div className="-mx-5 h-full max-h-[500px] overflow-y-auto px-5">
+                  {atividade && atividade.length > 0 ? (
+                    <ol className="relative ml-2 space-y-4 border-l border-slate-200/70 py-2 pl-5">
+                      {atividade.map((a) => {
+                        const Icone = iconesAtividade[a.tipo] ?? Activity
+                        return (
+                          <li key={a.id} className="relative">
+                            <span className="absolute -left-[27px] flex h-5 w-5 items-center justify-center rounded-full bg-verde-100 ring-4 ring-white/70">
+                              <Icone className="h-3 w-3 text-verde-700" />
+                            </span>
+                            <p className="text-[13px] font-medium leading-snug text-slate-700">{a.titulo}</p>
+                            <p className="mt-0.5 text-[11px] text-slate-400">{tempoRelativo(a.criado_em)}</p>
+                          </li>
+                        )
+                      })}
+                    </ol>
+                  ) : (
+                    <p className="py-8 text-center text-sm text-slate-500">
+                      A atividade do restaurante aparece aqui — cadastros, preços e importações.
+                    </p>
+                  )}
+                </div>
+              </GlassCard>
+            </motion.div>
+
+            {desatualizados && desatualizados.length > 0 && (
+              <motion.div variants={item}>
+                <GlassCard>
+                  <div className="mb-2 flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-verde-950">Insumos desatualizados</h3>
+                    <button className="text-xs font-medium text-verde-800 hover:underline" onClick={() => navigate('/insumos')}>Ver todos</button>
+                  </div>
+                  <div className="divide-y divide-slate-200/50">
                     {desatualizados.map((d) => (
                       <div key={d.insumo_id} className="flex items-center justify-between py-2.5">
                         <div className="flex items-center gap-2">
@@ -368,34 +567,17 @@ export function DashboardPage() {
                           <p className="text-sm font-medium">{d.nome}</p>
                         </div>
                         <Badge tom={d.dias_sem_atualizar && d.dias_sem_atualizar > 30 ? 'vermelho' : 'ambar'}>
-                          {d.dias_sem_atualizar} dias
+                          {d.dias_sem_atualizar}d
                         </Badge>
                       </div>
                     ))}
                   </div>
-                ) : (
-                  <p className="py-6 text-center text-sm text-slate-500">Todos os preços atualizados.</p>
-                )}
-              </CardContent>
-            </Card>
+                </GlassCard>
+              </motion.div>
+            )}
           </div>
         </div>
       )}
-    </div>
-  )
-}
-
-function KpiCard({ titulo, valor, icon: Icon, destaque, onClick }: { titulo: string; valor: string; icon: any; destaque?: 'verde' | 'ambar' | 'vermelho'; onClick?: () => void }) {
-  const cor = destaque === 'verde' ? 'text-verde-700' : destaque === 'ambar' ? 'text-ambar-600' : destaque === 'vermelho' ? 'text-red-600' : 'text-verde-950'
-  return (
-    <Card className="cursor-pointer" onClick={onClick}>
-      <CardContent className="pt-5">
-        <div className="flex items-center justify-between">
-          <p className="text-xs font-medium text-slate-500">{titulo}</p>
-          <Icon className="h-4 w-4 text-slate-400" />
-        </div>
-        <p className={`mt-2 text-2xl font-bold ${cor}`}>{valor ?? '—'}</p>
-      </CardContent>
-    </Card>
+    </motion.div>
   )
 }
