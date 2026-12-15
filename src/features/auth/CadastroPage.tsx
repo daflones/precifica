@@ -7,8 +7,8 @@ import { supabase } from '@/lib/supabase'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Salad } from 'lucide-react'
+import { GlassCard } from '@/components/glass'
+import { AuthShell } from '@/components/layout/AuthShell'
 import { erroAmigavel } from '@/lib/formatadores'
 
 const schema = z
@@ -46,50 +46,45 @@ export function CadastroPage() {
   }
 
   return (
-    <div className="bg-app grain flex min-h-screen items-center justify-center p-4">
-      <Card className="w-full max-w-sm">
-        <CardHeader className="items-center text-center">
-          <div className="mb-2 flex h-12 w-12 items-center justify-center rounded-xl bg-verde-950">
-            <Salad className="h-6 w-6 text-ambar-400" />
+    <AuthShell>
+      <GlassCard>
+        <div className="mb-6 text-center">
+          <h1 className="text-2xl font-bold tracking-tight text-verde-950">Criar conta</h1>
+          <p className="mt-1 text-sm text-slate-500">Comece a precificar seu cardápio</p>
+        </div>
+        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="nome">Nome</Label>
+            <Input id="nome" autoComplete="name" className="h-11" {...register('nome')} />
+            {formState.errors.nome && <p className="text-xs text-red-600">{formState.errors.nome.message}</p>}
           </div>
-          <CardTitle className="text-xl">Criar conta</CardTitle>
-          <CardDescription>Comece a precificar seu cardápio</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="nome">Nome</Label>
-              <Input id="nome" autoComplete="name" {...register('nome')} />
-              {formState.errors.nome && <p className="text-xs text-red-600">{formState.errors.nome.message}</p>}
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="email">E-mail</Label>
-              <Input id="email" type="email" autoComplete="email" {...register('email')} />
-              {formState.errors.email && <p className="text-xs text-red-600">{formState.errors.email.message}</p>}
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="senha">Senha</Label>
-              <Input id="senha" type="password" autoComplete="new-password" {...register('senha')} />
-              {formState.errors.senha && <p className="text-xs text-red-600">{formState.errors.senha.message}</p>}
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="confirmar">Confirmar senha</Label>
-              <Input id="confirmar" type="password" autoComplete="new-password" {...register('confirmar')} />
-              {formState.errors.confirmar && <p className="text-xs text-red-600">{formState.errors.confirmar.message}</p>}
-            </div>
-            {erro && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
-            <Button type="submit" className="w-full" disabled={enviando}>
-              {enviando ? 'Criando…' : 'Cadastrar'}
-            </Button>
-          </form>
-          <p className="mt-4 text-center text-sm text-slate-500">
-            Já tem conta?{' '}
-            <Link to="/login" className="font-medium text-verde-800 hover:underline">
-              Entrar
-            </Link>
-          </p>
-        </CardContent>
-      </Card>
-    </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="email">E-mail</Label>
+            <Input id="email" type="email" autoComplete="email" className="h-11" {...register('email')} />
+            {formState.errors.email && <p className="text-xs text-red-600">{formState.errors.email.message}</p>}
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="senha">Senha</Label>
+            <Input id="senha" type="password" autoComplete="new-password" className="h-11" {...register('senha')} />
+            {formState.errors.senha && <p className="text-xs text-red-600">{formState.errors.senha.message}</p>}
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="confirmar">Confirmar senha</Label>
+            <Input id="confirmar" type="password" autoComplete="new-password" className="h-11" {...register('confirmar')} />
+            {formState.errors.confirmar && <p className="text-xs text-red-600">{formState.errors.confirmar.message}</p>}
+          </div>
+          {erro && <p className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{erro}</p>}
+          <Button type="submit" className="h-11 w-full" variante="primario" disabled={enviando}>
+            {enviando ? 'Criando…' : 'Cadastrar'}
+          </Button>
+        </form>
+        <p className="mt-5 text-center text-sm text-slate-500">
+          Já tem conta?{' '}
+          <Link to="/login" className="font-medium text-verde-800 hover:underline">
+            Entrar
+          </Link>
+        </p>
+      </GlassCard>
+    </AuthShell>
   )
 }

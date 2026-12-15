@@ -7,7 +7,8 @@ import { supabase } from '@/lib/supabase'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { GlassCard } from '@/components/glass'
+import { AuthShell } from '@/components/layout/AuthShell'
 import { Salad, Sparkles } from 'lucide-react'
 import { erroAmigavel } from '@/lib/formatadores'
 
@@ -36,51 +37,49 @@ export function LoginPage() {
   }
 
   return (
-    <div className="bg-app grain flex min-h-screen items-center justify-center p-4">
-      <Card className="w-full max-w-sm">
-        <CardHeader className="items-center text-center space-y-4">
-          <div className="relative">
-            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-verde-950 to-verde-800 shadow-lg">
-              <Salad className="h-8 w-8 text-ambar-400" />
+    <AuthShell>
+      <GlassCard>
+        <div className="mb-6 flex flex-col items-center gap-4 text-center">
+          <div className="relative lg:hidden">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-verde-950 to-verde-800 shadow-lg">
+              <Salad className="h-7 w-7 text-ambar-400" />
             </div>
-            <div className="absolute -top-1 -right-1 h-5 w-5 rounded-full bg-ambar-500 flex items-center justify-center shadow-md">
+            <div className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-ambar-500 shadow-md">
               <Sparkles className="h-3 w-3 text-white" />
             </div>
           </div>
           <div>
-            <CardTitle className="text-2xl">Precifica</CardTitle>
-            <CardDescription className="text-base">Precificação inteligente para restaurantes</CardDescription>
+            <h1 className="text-2xl font-bold tracking-tight text-verde-950">Entrar</h1>
+            <p className="mt-1 text-sm text-slate-500">Precificação inteligente para restaurantes</p>
           </div>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
-            <div className="space-y-2">
-              <Label htmlFor="email" className="text-sm font-medium">E-mail</Label>
-              <Input id="email" type="email" autoComplete="email" className="h-11 text-base" {...register('email')} />
-              {formState.errors.email && <p className="text-xs text-red-600 mt-1">{formState.errors.email.message}</p>}
+        </div>
+        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+          <div className="space-y-2">
+            <Label htmlFor="email" className="text-sm font-medium">E-mail</Label>
+            <Input id="email" type="email" autoComplete="email" className="h-11 text-base" {...register('email')} />
+            {formState.errors.email && <p className="mt-1 text-xs text-red-600">{formState.errors.email.message}</p>}
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="senha" className="text-sm font-medium">Senha</Label>
+            <Input id="senha" type="password" autoComplete="current-password" className="h-11 text-base" {...register('senha')} />
+            {formState.errors.senha && <p className="mt-1 text-xs text-red-600">{formState.errors.senha.message}</p>}
+          </div>
+          {erro && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              {erro}
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="senha" className="text-sm font-medium">Senha</Label>
-              <Input id="senha" type="password" autoComplete="current-password" className="h-11 text-base" {...register('senha')} />
-              {formState.errors.senha && <p className="text-xs text-red-600 mt-1">{formState.errors.senha.message}</p>}
-            </div>
-            {erro && (
-              <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">
-                {erro}
-              </div>
-            )}
-            <Button type="submit" className="w-full h-11 text-base" variante="primario" disabled={enviando}>
-              {enviando ? 'Entrando…' : 'Entrar'}
-            </Button>
-          </form>
-          <p className="mt-6 text-center text-sm text-slate-500">
-            Ainda não tem conta?{' '}
-            <Link to="/cadastro" className="font-medium text-verde-800 hover:underline">
-              Cadastre-se
-            </Link>
-          </p>
-        </CardContent>
-      </Card>
-    </div>
+          )}
+          <Button type="submit" className="h-11 w-full text-base" variante="primario" disabled={enviando}>
+            {enviando ? 'Entrando…' : 'Entrar'}
+          </Button>
+        </form>
+        <p className="mt-6 text-center text-sm text-slate-500">
+          Ainda não tem conta?{' '}
+          <Link to="/cadastro" className="font-medium text-verde-800 hover:underline">
+            Cadastre-se
+          </Link>
+        </p>
+      </GlassCard>
+    </AuthShell>
   )
 }
