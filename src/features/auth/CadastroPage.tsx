@@ -46,7 +46,7 @@ export function CadastroPage() {
   }
 
   return (
-    <div className="flex min-h-full items-center justify-center bg-fundo p-4">
+    <div className="bg-app grain flex min-h-screen items-center justify-center p-4">
       <Card className="w-full max-w-sm">
         <CardHeader className="items-center text-center">
           <div className="mb-2 flex h-12 w-12 items-center justify-center rounded-xl bg-verde-950">

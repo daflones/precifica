@@ -1,114 +1,64 @@
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
-import {
-  LayoutDashboard,
-  UtensilsCrossed,
-  ChefHat,
-  Package,
-  Receipt,
-  TrendingUp,
-  Settings,
-  LogOut,
-  Salad,
-  FileUp,
-} from 'lucide-react'
-import { supabase } from '@/lib/supabase'
-import { useRestaurante } from '@/hooks/useRestaurante'
-import { useAuth } from '@/lib/auth'
-import { cn } from '@/lib/utils'
-
-const nav = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/produtos', label: 'Produtos', icon: UtensilsCrossed },
-  { to: '/pre-preparos', label: 'Pré-preparos', icon: ChefHat },
-  { to: '/insumos', label: 'Insumos', icon: Package },
-  { to: '/importacoes', label: 'Importações', icon: FileUp, end: false },
-  { to: '/despesas', label: 'Despesas', icon: Receipt },
-  { to: '/projecao', label: 'Projeção', icon: TrendingUp },
-  { to: '/configuracoes', label: 'Configurações', icon: Settings },
-]
-
-function usePendencias() {
-  const rest = useRestaurante()
-  return useQuery({
-    queryKey: ['importacoes-pendentes', rest.data?.id],
-    enabled: Boolean(rest.data?.id),
-    queryFn: async () => {
-      const { count, error } = await supabase
-        .from('importacoes')
-        .select('id', { count: 'exact', head: true })
-        .eq('restaurante_id', rest.data!.id)
-        .in('status', ['processando', 'em_revisao'])
-      if (error) throw error
-      return count ?? 0
-    },
-    refetchInterval: 15000,
-  })
-}
+import { useEffect, useState } from 'react'
+import { Outlet, useLocation } from 'react-router-dom'
+import { AnimatePresence, motion } from 'motion/react'
+import { GlassSurface } from '@/components/glass'
+import { FloatingSidebar, SidebarMobile } from './FloatingSidebar'
+import { Topbar } from './Topbar'
+import { CommandPalette } from './CommandPalette'
 
 export function AppLayout() {
-  const { data: restaurante } = useRestaurante()
-  const { signOut } = useAuth()
-  const navigate = useNavigate()
-  const pendencias = usePendencias()
+  const [colapsada, setColapsada] = useState(() => localStorage.getItem('sidebar-colapsada') === '1')
+  const [menuMobile, setMenuMobile] = useState(false)
+  const [buscaAberta, setBuscaAberta] = useState(false)
+  const location = useLocation()
+
+  useEffect(() => {
+    localStorage.setItem('sidebar-colapsada', colapsada ? '1' : '0')
+  }, [colapsada])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setBuscaAberta((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   return (
-    <div className="flex h-full">
-      <aside className="flex w-60 shrink-0 flex-col bg-verde-950 text-verde-50 shadow-lg">
-        <div className="flex items-center gap-3 px-5 py-6 border-b border-verde-900">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-verde-800">
-            <Salad className="h-5 w-5 text-ambar-400" />
-          </div>
-          <div>
-            <div className="text-base font-bold tracking-tight">Precifica</div>
-            <div className="text-xs text-verde-100/60">{restaurante?.nome ?? 'Restaurante'}</div>
-          </div>
-        </div>
-        <nav className="mt-4 flex-1 space-y-0.5 px-3">
-          {nav.map(({ to, label, icon: Icon, end }) => {
-            const badge = to === '/importacoes' ? (pendencias.data ?? 0) : 0
-            return (
-              <NavLink
-                key={to}
-                to={to}
-                end={end}
-                className={({ isActive }) =>
-                  cn(
-                    'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all',
-                    isActive
-                      ? 'bg-verde-800 text-white shadow-sm'
-                      : 'text-verde-100/70 hover:bg-verde-900/50 hover:text-white',
-                  )
-                }
-              >
-                <Icon className="h-4.5 w-4.5" />
-                <span className="flex-1">{label}</span>
-                {badge > 0 && (
-                  <span className="rounded-full bg-ambar-500 px-2 py-0.5 text-xs font-semibold text-verde-950">
-                    {badge}
-                  </span>
-                )}
-              </NavLink>
-            )
-          })}
-        </nav>
-        <div className="border-t border-verde-900 p-3">
-          <button
-            onClick={async () => {
-              await signOut()
-              navigate('/login')
-            }}
-            className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-verde-100/70 hover:bg-verde-900/50 hover:text-white transition-colors"
-          >
-            <LogOut className="h-4 w-4" /> Sair
-          </button>
-        </div>
-      </aside>
-      <main className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-6xl p-6">
-          <Outlet />
-        </div>
-      </main>
-    </div>
+    <GlassSurface className="flex h-screen overflow-hidden">
+      <FloatingSidebar
+        colapsado={colapsada}
+        onToggle={() => setColapsada((v) => !v)}
+        onAbrirBusca={() => setBuscaAberta(true)}
+      />
+      <SidebarMobile aberto={menuMobile} onFechar={() => setMenuMobile(false)} />
+
+      <div
+        className={`relative z-10 flex min-w-0 flex-1 flex-col overflow-y-auto transition-[margin] duration-300 ease-out ${
+          colapsada ? 'lg:ml-[104px]' : 'lg:ml-[280px]'
+        }`}
+      >
+        <Topbar onAbrirBusca={() => setBuscaAberta(true)} onAbrirMenuMobile={() => setMenuMobile(true)} />
+        <main className="relative z-10 flex-1 px-3 pb-10 pt-4 md:px-6">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={location.pathname}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 32 }}
+              className="mx-auto max-w-6xl"
+            >
+              <Outlet />
+            </motion.div>
+          </AnimatePresence>
+        </main>
+      </div>
+
+      <CommandPalette aberto={buscaAberta} onFechar={() => setBuscaAberta(false)} />
+    </GlassSurface>
   )
 }

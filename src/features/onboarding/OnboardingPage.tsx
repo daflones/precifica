@@ -41,7 +41,7 @@ export function OnboardingPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-fundo p-4">
+    <div className="bg-app grain flex min-h-screen items-center justify-center p-4">
       <Card className="w-full max-w-md">
         <CardHeader className="items-center text-center space-y-4">
           <div className="relative">
