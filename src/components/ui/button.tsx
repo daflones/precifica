@@ -21,20 +21,28 @@ const tamanhos = {
   lg: 'h-12 px-5 text-base',
 }
 
+export function buttonClasses({
+  variante = 'primario',
+  tamanho = 'md',
+  className,
+}: Pick<ButtonProps, 'variante' | 'tamanho' | 'className'>) {
+  return cn(
+    'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-all duration-150',
+    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-white',
+    'disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none disabled:scale-100',
+    variantes[variante],
+    tamanhos[tamanho],
+    className,
+  )
+}
+
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variante = 'primario', tamanho = 'md', type = 'button', disabled, ...props }, ref) => (
     <button
       ref={ref}
       type={type}
       disabled={disabled}
-      className={cn(
-        'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-all duration-150',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-white',
-        'disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none disabled:scale-100',
-        variantes[variante],
-        tamanhos[tamanho],
-        className,
-      )}
+      className={buttonClasses({ variante, tamanho, className })}
       {...props}
     />
   ),

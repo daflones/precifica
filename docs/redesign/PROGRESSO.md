@@ -5,14 +5,14 @@ Atualizado: 2026-12-15 · Etapa atual: E1
 Legenda: ⬜ pendente · 🟨 em andamento · ✅ concluída · ⛔ bloqueada
 
 ## E0 — Bootstrap
-- 🟨 E0.1 Documentos de redesign (PROMPT_MESTRE, PROGRESSO, DECISOES, BACKLOG, COMPONENTES, AGENTS.md)
-- ⬜ E0.2 Auditoria inicial → AUDITORIA.md
+- ✅ E0.1 Documentos de redesign (PROMPT_MESTRE, PROGRESSO, DECISOES, BACKLOG, COMPONENTES, AGENTS.md) (0bb8843, 2026-12-15)
+- ✅ E0.2 Auditoria inicial → AUDITORIA.md (0bb8843, 2026-12-15)
 
 ## E1 — Fundação do design system Precifica Glass
-- ⬜ E1.1 Tokens: vidro, blobs, ruído, sombras em index.css
-- ⬜ E1.2 Primitivos: GlassSurface, GlassCard, GlassPanel
-- ⬜ E1.3 AnimatedButton, SegmentedTabs, KpiCard, StatPill, CountUp, DeltaArrow
-- ⬜ E1.4 COMPONENTES.md atualizado
+- ✅ E1.1 Tokens: vidro, blobs, ruído, sombras em index.css (pendente hash)
+- ✅ E1.2 Primitivos: GlassSurface, GlassCard, GlassPanel (pendente hash)
+- ✅ E1.3 AnimatedButton, SegmentedTabs, KpiCard, StatPill, CountUp, DeltaArrow (pendente hash)
+- ✅ E1.4 COMPONENTES.md atualizado (pendente hash)
 
 ## E2 — Shell
 - ⬜ E2.1 FloatingSidebar (expandida / rail / mobile drawer)
