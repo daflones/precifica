@@ -33,12 +33,12 @@ Funções em `supabase/functions/` (Deno). Deploy:
 supabase functions deploy extrair-importacao --remote=<project-ref> --yes
 ```
 
-- `extrair-importacao` — recebe `{ importacao_id }`, baixa o arquivo do bucket `importacoes`, extrai dados (XML de NF-e parseado direto; imagem/PDF/texto via Claude com JSON estrito) e grava `importacao_itens` em status `em_revisao`. Vincula itens a insumos via `fornecedor_de_para` e `buscar_insumos_similares`.
+- `extrair-importacao` — recebe `{ importacao_id }`, baixa o arquivo do bucket `importacoes`, extrai dados (XML de NF-e parseado direto; imagem/PDF/texto via OpenRouter (GPT-4o mini, JSON estrito)) e grava `importacao_itens` em status `em_revisao`. Vincula itens a insumos via `fornecedor_de_para` e `buscar_insumos_similares`.
 
 Secrets necessários no projeto Supabase (Dashboard → Edge Functions → Secrets):
 
-- `ANTHROPIC_API_KEY` — chave da API do Claude (**nunca** expor no front)
-- `CLAUDE_MODEL` (opcional, padrão `claude-sonnet-5-5`)
+- `OPENROUTER_API_KEY` — chave da API do OpenRouter (**nunca** expor no front)
+- `LLM_MODEL` (opcional, padrão `openai/gpt-4o-mini`)
 
 ## Fluxo de importação
 

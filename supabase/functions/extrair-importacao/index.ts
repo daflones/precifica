@@ -1,6 +1,6 @@
 // Edge Function: extrair-importacao
 // Recebe { importacao_id }, lê o arquivo do bucket "importacoes", extrai os dados
-// (XML de NF-e direto; imagem/PDF/texto via Claude) e grava importacao_itens.
+// (XML de NF-e direto; imagem/PDF/texto via OpenRouter/GPT-4o mini) e grava importacao_itens.
 // Nunca grava dados de negócio diretamente — tudo fica em "em_revisao".
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4'
@@ -9,8 +9,8 @@ import { XMLParser } from 'https://esm.sh/fast-xml-parser@4.5.0'
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
 const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!
-const ANTHROPIC_API_KEY = Deno.env.get('ANTHROPIC_API_KEY')
-const CLAUDE_MODEL = Deno.env.get('CLAUDE_MODEL') ?? 'claude-sonnet-5-5'
+const OPENROUTER_API_KEY = Deno.env.get('OPENROUTER_API_KEY')
+const LLM_MODEL = Deno.env.get('LLM_MODEL') ?? 'openai/gpt-4o-mini'
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -89,9 +89,9 @@ function parseNfeXml(xml: string) {
   }
 }
 
-/** Chama o Claude com visão/texto pedindo JSON estrito. */
-async function extrairComClaude(tipo: string, formato: string, arquivo: Uint8Array | null, mime: string | null, texto: string | null): Promise<any> {
-  if (!ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY não configurada nas Edge Functions')
+/** Chama o LLM (OpenRouter, API compatível com OpenAI) com visão/texto pedindo JSON estrito. */
+async function extrairComLLM(tipo: string, formato: string, arquivo: Uint8Array | null, mime: string | null, texto: string | null): Promise<any> {
+  if (!OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY não configurada nas Edge Functions')
 
   const schemaNota = `{"fornecedor":{"nome":"","cnpj":""},"numero_nota":"","chave_acesso":"","data_emissao":"YYYY-MM-DD","itens":[{"codigo":"","descricao":"","unidade":"","quantidade":0,"valor_unitario":0,"valor_total":0}]}`
   const schemaFicha = `{"nome":"","categoria":"","rendimento":0,"unidade_rendimento":"g|ml|un","ingredientes":[{"descricao":"","quantidade":0,"unidade":""}]}`
@@ -107,32 +107,31 @@ async function extrairComClaude(tipo: string, formato: string, arquivo: Uint8Arr
   } else if (arquivo) {
     const b64 = uint8ToBase64(arquivo)
     content.push({
-      type: 'image',
-      source: { type: 'base64', media_type: mime ?? 'image/jpeg', data: b64 },
+      type: 'image_url',
+      image_url: { url: `data:${mime ?? 'image/jpeg'};base64,${b64}` },
     })
   } else {
     throw new Error('Nenhum conteúdo para extrair')
   }
 
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
+  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: {
-      'x-api-key': ANTHROPIC_API_KEY,
-      'anthropic-version': '2023-06-01',
+      authorization: `Bearer ${OPENROUTER_API_KEY}`,
       'content-type': 'application/json',
     },
     body: JSON.stringify({
-      model: CLAUDE_MODEL,
+      model: LLM_MODEL,
       max_tokens: 4096,
+      response_format: { type: 'json_object' },
       messages: [{ role: 'user', content }],
     }),
   })
 
-  if (!res.ok) throw new Error(`Claude respondeu ${res.status}: ${await res.text()}`)
+  if (!res.ok) throw new Error(`LLM respondeu ${res.status}: ${await res.text()}`)
   const data = await res.json()
-  const textoResp = data?.content?.find((c: any) => c.type === 'text')?.text ?? ''
-  const jsonStr = textoResp.replace(/```json|```/g, '').trim()
-  const parsed = JSON.parse(jsonStr)
+  const textoResp = data?.choices?.[0]?.message?.content ?? ''
+  const parsed = JSON.parse(textoResp.replace(/```json|```/g, '').trim())
 
   if (tipo === 'nota_fiscal') {
     return {
@@ -314,9 +313,9 @@ Deno.serve(async (req) => {
     if (imp.formato === 'xml' && arquivo) {
       extraido = parseNfeXml(new TextDecoder().decode(arquivo))
     } else if (imp.formato === 'texto' && imp.texto_original) {
-      extraido = await extrairComClaude(imp.tipo, 'texto', null, null, imp.texto_original)
+      extraido = await extrairComLLM(imp.tipo, 'texto', null, null, imp.texto_original)
     } else {
-      extraido = await extrairComClaude(imp.tipo, imp.formato, arquivo, mime, imp.texto_original)
+      extraido = await extrairComLLM(imp.tipo, imp.formato, arquivo, mime, imp.texto_original)
     }
 
     const itens = extraido.itens ?? []
