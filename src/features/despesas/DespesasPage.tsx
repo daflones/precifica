@@ -5,7 +5,8 @@ import { Receipt, Plus, Trash2, Edit2, TrendingUp, Building2, Percent } from 'lu
 import { supabase } from '@/lib/supabase'
 import { useRestaurante } from '@/hooks/useRestaurante'
 import { PageHeader } from '@/components/ui/page-header'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { GlassCard } from '@/components/glass'
+import { ProgressRing } from '@/components/glass/ProgressRing'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -140,11 +141,11 @@ export function DespesasPage() {
       <PageHeader titulo="Despesas" descricao="Gerencie suas despesas fixas e variáveis" icon={Receipt} />
 
       <div className="grid gap-4 md:grid-cols-4">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-slate-600">Faturamento mensal</CardTitle>
-          </CardHeader>
-          <CardContent>
+        <GlassCard>
+          <div className="pb-2">
+            <h3 className="text-sm font-semibold text-verde-950 text-sm font-medium text-slate-600">Faturamento mensal</h3>
+          </div>
+          <div className="space-y-2">
             <div className="flex items-center gap-2">
               <Input
                 value={indices?.faturamento_medio_mensal ? indices.faturamento_medio_mensal.toLocaleString('pt-BR') : ''}
@@ -154,53 +155,56 @@ export function DespesasPage() {
               />
               <span className="text-sm text-slate-500">R$</span>
             </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-slate-600 flex items-center gap-2">
+          </div>
+        </GlassCard>
+        <GlassCard>
+          <div className="pb-2">
+            <h3 className="text-sm font-semibold text-verde-950 text-sm font-medium text-slate-600 flex items-center gap-2">
               <Building2 className="h-4 w-4" /> Despesas fixas
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
+            </h3>
+          </div>
+          <div className="space-y-2">
             <p className="text-2xl font-semibold text-verde-950">{moeda(indices?.total_despesas_fixas)}</p>
             <p className="text-xs text-slate-500">{percentual(indices?.df_pct)} do faturamento</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-slate-600 flex items-center gap-2">
+          </div>
+        </GlassCard>
+        <GlassCard>
+          <div className="pb-2">
+            <h3 className="text-sm font-semibold text-verde-950 text-sm font-medium text-slate-600 flex items-center gap-2">
               <Percent className="h-4 w-4" /> Despesas variáveis
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-2xl font-semibold text-verde-950">{percentual(indices?.dv_pct)}</p>
-            <p className="text-xs text-slate-500">do faturamento</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-slate-600 flex items-center gap-2">
+            </h3>
+          </div>
+          <div className="flex items-center gap-4">
+            <ProgressRing pct={indices?.dv_pct} rotulo="do faturamento" limite={20} tamanho={88} />
+            <div>
+              <p className="text-2xl font-semibold text-verde-950 tnum">{percentual(indices?.dv_pct)}</p>
+              <p className="text-xs text-slate-500">cartão, impostos, comissões</p>
+            </div>
+          </div>
+        </GlassCard>
+        <GlassCard>
+          <div className="pb-2">
+            <h3 className="text-sm font-semibold text-verde-950 text-sm font-medium text-slate-600 flex items-center gap-2">
               <TrendingUp className="h-4 w-4" /> Markup base
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
+            </h3>
+          </div>
+          <div className="space-y-2">
             <p className="text-2xl font-semibold text-verde-950">{indices?.markup_base ? indices.markup_base.toFixed(2) : '—'}</p>
             <p className="text-xs text-slate-500">custo × markup = preço</p>
-          </CardContent>
-        </Card>
+          </div>
+        </GlassCard>
       </div>
 
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle>Despesas cadastradas</CardTitle>
+      <GlassCard>
+        <div className="flex flex-row items-center justify-between">
+          <h3 className="text-sm font-semibold text-verde-950">Despesas cadastradas</h3>
           <Button variante="primario" tamanho="sm" onClick={abrirCriar}>
             <Plus className="h-4 w-4" /> Nova despesa
           </Button>
-        </CardHeader>
-        <CardContent>
+        </div>
+        <div className="space-y-2">
           {isLoading ? (
-            <div className="h-32 animate-pulse bg-slate-100 rounded-lg" />
+            <div className="h-32 glass animate-pulse rounded-3xl" />
           ) : despesas && despesas.length > 0 ? (
             <Table>
               <TableHeader>
@@ -246,8 +250,8 @@ export function DespesasPage() {
               <p className="text-sm">Nenhuma despesa cadastrada</p>
             </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </GlassCard>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent>

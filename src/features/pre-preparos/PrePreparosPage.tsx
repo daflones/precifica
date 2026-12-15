@@ -1,12 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { ChefHat, Plus, Trash2, ArrowLeft, Upload } from 'lucide-react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { supabase } from '@/lib/supabase'
 import { useRestaurante } from '@/hooks/useRestaurante'
 import { PageHeader } from '@/components/ui/page-header'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { GlassCard, AnimatedButton } from '@/components/glass'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -32,7 +32,14 @@ function PrePreparosLista() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { data: restaurante } = useRestaurante()
-  const [dialogOpen, setDialogOpen] = useState(false)
+  const [params, setParams] = useSearchParams()
+  const [dialogOpen, setDialogOpen] = useState(params.get('novo') === '1')
+  useEffect(() => {
+    if (params.get('novo') === '1') {
+      params.delete('novo')
+      setParams(params, { replace: true })
+    }
+  }, [params, setParams])
   const [form, setForm] = useState({ nome: '', descricao: '', rendimento_qtd: '1', unidade_rendimento: 'g' })
 
   const { data: lista, isLoading } = useQuery({
@@ -88,11 +95,13 @@ function PrePreparosLista() {
     <div className="space-y-6">
       <PageHeader titulo="Pré-preparos" descricao="Bases e molhos com custo calculado em cascata" icon={ChefHat} acaoLabel="Novo pré-preparo" onAcao={() => { resetForm(); setDialogOpen(true) }} />
 
-      <Card>
-        <CardHeader><CardTitle>Pré-preparos cadastrados</CardTitle></CardHeader>
-        <CardContent>
+      <GlassCard padding="none" className="overflow-hidden">
+        <div className="border-b border-white/40 bg-white/30 px-5 py-3">
+          <h3 className="text-sm font-semibold text-verde-950">Pré-preparos cadastrados</h3>
+        </div>
+        <div className="p-2">
           {isLoading ? (
-            <div className="h-40 animate-pulse bg-slate-100 rounded-lg" />
+            <div className="glass h-40 animate-pulse rounded-3xl" />
           ) : lista && lista.length > 0 ? (
             <Table>
               <TableHeader>
@@ -123,8 +132,8 @@ function PrePreparosLista() {
           ) : (
             <EmptyState icon={ChefHat} titulo="Nenhum pré-preparo" descricao="Crie molhos, bases e caldos para usar nas fichas técnicas." acaoLabel="Criar pré-preparo" onAcao={() => setDialogOpen(true)} />
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </GlassCard>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent>
@@ -248,15 +257,15 @@ function PrePreparoDetalhe({ id }: { id: string }) {
     <div className="space-y-6">
       <div className="flex items-center gap-3">
         <Button variante="fantasma" tamanho="sm" onClick={() => navigate('/pre-preparos')}><ArrowLeft className="h-4 w-4" /> Voltar</Button>
-        <Button variante="contorno" tamanho="sm" onClick={() => navigate('/importacoes?tipo=ficha_preparo')}><Upload className="h-4 w-4" /> Importar ficha</Button>
+        <AnimatedButton variante="secundario" tamanho="sm" glow onClick={() => navigate('/importacoes?tipo=ficha_preparo')}><Upload className="h-4 w-4" /> Importar ficha</AnimatedButton>
       </div>
       <PageHeader titulo={prePreparo.nome} descricao={`Rendimento: ${numero(prePreparo.rendimento_qtd)} ${prePreparo.unidade_rendimento}`} icon={ChefHat} />
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="lg:col-span-2 space-y-4">
-          <Card>
-            <CardHeader><CardTitle>Ficha técnica</CardTitle></CardHeader>
-            <CardContent className="space-y-4">
+          <GlassCard>
+            <h3 className="mb-3 text-sm font-semibold text-verde-950">Ficha técnica</h3>
+            <div className="space-y-4">
               {itens && itens.length > 0 ? (
                 <Table>
                   <TableHeader>
@@ -284,7 +293,7 @@ function PrePreparoDetalhe({ id }: { id: string }) {
                 <p className="text-sm text-slate-500 py-6 text-center">Ficha vazia — adicione ingredientes abaixo.</p>
               )}
 
-              <div className="rounded-lg border border-dashed border-slate-300 p-4 space-y-3">
+              <div className="rounded-2xl border border-dashed border-slate-300/80 bg-white/30 p-4 space-y-3">
                 <p className="text-sm font-medium text-slate-700">Adicionar ingrediente</p>
                 <div className="grid grid-cols-3 gap-3">
                   <Select value={novoItem.tipo} onChange={(e) => setNovoItem({ ...novoItem, tipo: e.target.value as 'insumo' | 'pre_preparo', ref_id: '' })}>
@@ -299,25 +308,25 @@ function PrePreparoDetalhe({ id }: { id: string }) {
                   </Select>
                   <Input inputMode="decimal" placeholder="Qtd." value={novoItem.quantidade} onChange={(e) => setNovoItem({ ...novoItem, quantidade: e.target.value })} />
                 </div>
-                <Button variante="primario" tamanho="sm" onClick={() => adicionar.mutate()} disabled={adicionar.isPending}>
+                <AnimatedButton tamanho="sm" onClick={() => adicionar.mutate()} disabled={adicionar.isPending}>
                   <Plus className="h-4 w-4" /> Adicionar
-                </Button>
+                </AnimatedButton>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </GlassCard>
         </div>
 
         <div>
-          <Card className="sticky top-6">
-            <CardHeader><CardTitle>Custo</CardTitle></CardHeader>
-            <CardContent className="space-y-3">
+          <GlassCard forte className="sticky top-24">
+            <h3 className="mb-3 text-sm font-semibold text-verde-950">Custo</h3>
+            <div className="space-y-3">
               <div className="flex justify-between text-sm"><span className="text-slate-500">Custo total</span><span className="font-semibold">{moeda(custo?.custo_total)}</span></div>
               <div className="flex justify-between text-sm"><span className="text-slate-500">Custo por {prePreparo.unidade_rendimento}</span><span className="font-semibold text-verde-800">{moeda(custo?.custo_unitario)}</span></div>
               <div className="rounded-lg bg-verde-50 border border-verde-100 p-3 text-xs text-verde-800">
                 O custo é calculado em cascata: insumos → pré-preparos → produtos.
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </GlassCard>
         </div>
       </div>
     </div>

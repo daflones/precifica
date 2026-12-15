@@ -1,12 +1,12 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Package, Trash2, Edit2, Upload, TrendingDown, TrendingUp, Minus, History } from 'lucide-react'
+import { Package, Trash2, Edit2, Upload, History, Search, Plus } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useRestaurante } from '@/hooks/useRestaurante'
 import { PageHeader } from '@/components/ui/page-header'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { GlassCard, DeltaArrow, AnimatedButton } from '@/components/glass'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -28,7 +28,8 @@ export function InsumosPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { data: restaurante } = useRestaurante()
-  const [dialogOpen, setDialogOpen] = useState(false)
+  const [params, setParams] = useSearchParams()
+  const [dialogOpen, setDialogOpen] = useState(params.get('novo') === '1')
   const [editando, setEditando] = useState<Insumo | null>(null)
   const [historicoInsumo, setHistoricoInsumo] = useState<Insumo | null>(null)
   const [busca, setBusca] = useState('')
@@ -36,6 +37,13 @@ export function InsumosPage() {
     nome: '', unidade_compra: 'cx', unidade_uso: 'g' as string, qtd_por_embalagem: '1000',
     preco_compra: '', fator_correcao: '1', categoria_id: '', fornecedor_id: '', ativo: true,
   })
+
+  useEffect(() => {
+    if (params.get('novo') === '1') {
+      params.delete('novo')
+      setParams(params, { replace: true })
+    }
+  }, [params, setParams])
 
   const { data: insumos, isLoading } = useQuery({
     queryKey: ['insumos', restaurante?.id, busca],
@@ -165,24 +173,30 @@ export function InsumosPage() {
         onAcao={() => abrir()}
       />
 
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-4">
-          <CardTitle>Insumos cadastrados</CardTitle>
+      <GlassCard padding="none" className="overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/40 bg-white/30 px-5 py-3">
+          <h3 className="text-sm font-semibold text-verde-950">Insumos cadastrados</h3>
           <div className="flex items-center gap-2">
-            <Input
-              placeholder="Buscar insumo…"
-              value={busca}
-              onChange={(e) => setBusca(e.target.value)}
-              className="h-9 w-56"
-            />
-            <Button variante="contorno" tamanho="sm" onClick={() => navigate('/importacoes?tipo=nota_fiscal')}>
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <Input
+                placeholder="Buscar insumo…"
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                className="h-9 w-56 bg-white/70 pl-9"
+              />
+            </div>
+            <AnimatedButton variante="secundario" tamanho="sm" glow onClick={() => navigate('/importacoes?tipo=nota_fiscal')}>
               <Upload className="h-4 w-4" /> Importar nota
-            </Button>
+            </AnimatedButton>
+            <AnimatedButton tamanho="sm" onClick={() => abrir()}>
+              <Plus className="h-4 w-4" /> Novo
+            </AnimatedButton>
           </div>
-        </CardHeader>
-        <CardContent>
+        </div>
+        <div className="p-2">
           {isLoading ? (
-            <div className="h-40 animate-pulse bg-slate-100 rounded-lg" />
+            <div className="glass h-40 animate-pulse rounded-3xl" />
           ) : insumos && insumos.length > 0 ? (
             <Table>
               <TableHeader>
@@ -209,14 +223,7 @@ export function InsumosPage() {
                         {numero(i.qtd_por_embalagem)} {i.unidade_uso} por {i.unidade_compra}
                       </TableCell>
                       <TableCell className="font-medium">{moeda(i.custo_unitario)}<span className="text-xs text-slate-500">/{i.unidade_uso}</span></TableCell>
-                      <TableCell>
-                        {v != null ? (
-                          <span className={`inline-flex items-center gap-1 text-xs font-medium ${v > 0 ? 'text-red-600' : v < 0 ? 'text-verde-700' : 'text-slate-500'}`}>
-                            {v > 0 ? <TrendingUp className="h-3 w-3" /> : v < 0 ? <TrendingDown className="h-3 w-3" /> : <Minus className="h-3 w-3" />}
-                            {v > 0 ? '+' : ''}{v.toFixed(1).replace('.', ',')}%
-                          </span>
-                        ) : '—'}
-                      </TableCell>
+                      <TableCell><DeltaArrow delta={v} /></TableCell>
                       <TableCell className="text-sm text-slate-500">{tempoRelativo(i.preco_atualizado_em)}</TableCell>
                       <TableCell><Badge tom={i.ativo ? 'verde' : 'padrao'}>{i.ativo ? 'Ativo' : 'Inativo'}</Badge></TableCell>
                       <TableCell className="text-right">
@@ -240,8 +247,8 @@ export function InsumosPage() {
               onAcao={() => abrir()}
             />
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </GlassCard>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent>

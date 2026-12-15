@@ -6,7 +6,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { supabase } from '@/lib/supabase'
 import { useRestaurante } from '@/hooks/useRestaurante'
 import { PageHeader } from '@/components/ui/page-header'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { GlassCard } from '@/components/glass'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -139,9 +139,9 @@ export function ProjecaoPage() {
       <PageHeader titulo="Projeção de receita" descricao="Simule cenários de vendas com produtos, quantidades e preços" icon={TrendingUp} acaoLabel="Novo cenário" onAcao={() => setDialogOpen(true)} />
 
       {resumos && resumos.length > 1 && (
-        <Card>
-          <CardHeader><CardTitle className="text-base">Comparativo de cenários</CardTitle></CardHeader>
-          <CardContent>
+        <GlassCard>
+          <div><h3 className="text-base font-semibold text-verde-950">Comparativo de cenários</h3></div>
+          <div className="space-y-2">
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={resumos.map((r) => ({ nome: r.nome ?? 'Cenário', lucro: Number(r.lucro_estimado ?? 0), receita: Number(r.receita ?? 0) }))}>
@@ -157,29 +157,29 @@ export function ProjecaoPage() {
                 </BarChart>
               </ResponsiveContainer>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </GlassCard>
       )}
 
       {isLoading ? (
-        <div className="h-40 animate-pulse bg-slate-100 rounded-lg" />
+        <div className="h-40 glass animate-pulse rounded-3xl" />
       ) : resumos && resumos.length > 0 ? (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {resumos.map((r) => (
-            <Card key={r.cenario_id} className={`cursor-pointer transition-shadow ${selecionado === r.cenario_id ? 'ring-2 ring-verde-700' : ''}`} onClick={() => setSelecionado(r.cenario_id)}>
-              <CardHeader className="pb-2">
+            <GlassCard key={r.cenario_id} className={`cursor-pointer transition-shadow ${selecionado === r.cenario_id ? 'ring-2 ring-verde-700' : ''}`} onClick={() => setSelecionado(r.cenario_id)}>
+              <div className="pb-2">
                 <div className="flex items-center justify-between">
-                  <CardTitle className="text-base">{r.nome}</CardTitle>
+                  <h3 className="text-base font-semibold text-verde-950">{r.nome}</h3>
                   {r.principal && <Badge tom="verde"><Star className="h-3 w-3" /> Principal</Badge>}
                 </div>
-              </CardHeader>
-              <CardContent className="space-y-1.5 text-sm">
+              </div>
+              <div className="space-y-1.5 text-sm">
                 <div className="flex justify-between"><span className="text-slate-500">Receita</span><span className="font-semibold">{moeda(r.receita)}</span></div>
                 <div className="flex justify-between"><span className="text-slate-500">Lucro estimado</span><span className={`font-semibold ${r.lucro_estimado && r.lucro_estimado >= 0 ? 'text-verde-700' : 'text-red-600'}`}>{moeda(r.lucro_estimado)}</span></div>
                 <div className="flex justify-between"><span className="text-slate-500">Margem líquida</span><span className="font-medium">{percentual(r.margem_liquida_pct)}</span></div>
                 <div className="flex justify-between"><span className="text-slate-500">Ponto de equilíbrio</span><span className="font-medium">{moeda(r.ponto_equilibrio)}</span></div>
-              </CardContent>
-            </Card>
+              </div>
+            </GlassCard>
           ))}
         </div>
       ) : (
@@ -187,9 +187,9 @@ export function ProjecaoPage() {
       )}
 
       {selecionado && (
-        <Card>
-          <CardHeader><CardTitle className="text-base">Itens do cenário — {resumoSel?.nome}</CardTitle></CardHeader>
-          <CardContent className="space-y-4">
+        <GlassCard>
+          <div><h3 className="text-base font-semibold text-verde-950">Itens do cenário — {resumoSel?.nome}</h3></div>
+          <div className="space-y-4">
             {itens && itens.length > 0 ? (
               <Table>
                 <TableHeader>
@@ -237,8 +237,8 @@ export function ProjecaoPage() {
                 <Plus className="h-4 w-4" /> Adicionar
               </Button>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </GlassCard>
       )}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>

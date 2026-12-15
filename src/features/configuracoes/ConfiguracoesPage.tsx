@@ -5,7 +5,7 @@ import { Settings, Plus, Trash2, Edit2, Building2, Tag, Truck } from 'lucide-rea
 import { supabase } from '@/lib/supabase'
 import { useRestaurante } from '@/hooks/useRestaurante'
 import { PageHeader } from '@/components/ui/page-header'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { GlassCard } from '@/components/glass'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -197,11 +197,11 @@ export function ConfiguracoesPage() {
       </div>
 
       {tab === 'restaurante' && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Dados do restaurante</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4 max-w-lg">
+        <GlassCard>
+          <div>
+            <h3 className="text-sm font-semibold text-verde-950">Dados do restaurante</h3>
+          </div>
+          <div className="space-y-4 max-w-lg">
             <div className="space-y-1.5">
               <Label htmlFor="nome">Nome</Label>
               <Input id="nome" defaultValue={restaurante?.nome} onChange={(e) => setForm({ ...form, nome: e.target.value })} />
@@ -217,19 +217,19 @@ export function ConfiguracoesPage() {
             <Button variante="primario" onClick={() => salvarRestaurante.mutate()} disabled={salvarRestaurante.isPending}>
               {salvarRestaurante.isPending ? 'Salvando…' : 'Salvar'}
             </Button>
-          </CardContent>
-        </Card>
+          </div>
+        </GlassCard>
       )}
 
       {tab === 'canais' && (
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle>Canais de venda</CardTitle>
+        <GlassCard>
+          <div className="flex flex-row items-center justify-between">
+            <h3 className="text-sm font-semibold text-verde-950">Canais de venda</h3>
             <Button variante="primario" tamanho="sm" onClick={() => abrirDialog('canal')}>
               <Plus className="h-4 w-4" /> Novo canal
             </Button>
-          </CardHeader>
-          <CardContent>
+          </div>
+          <div className="space-y-2">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -257,19 +257,19 @@ export function ConfiguracoesPage() {
                 ))}
               </TableBody>
             </Table>
-          </CardContent>
-        </Card>
+          </div>
+        </GlassCard>
       )}
 
       {tab === 'categorias' && (
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle>Categorias</CardTitle>
+        <GlassCard>
+          <div className="flex flex-row items-center justify-between">
+            <h3 className="text-sm font-semibold text-verde-950">Categorias</h3>
             <Button variante="primario" tamanho="sm" onClick={() => abrirDialog('categoria')}>
               <Plus className="h-4 w-4" /> Nova categoria
             </Button>
-          </CardHeader>
-          <CardContent>
+          </div>
+          <div className="space-y-2">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -293,19 +293,19 @@ export function ConfiguracoesPage() {
                 ))}
               </TableBody>
             </Table>
-          </CardContent>
-        </Card>
+          </div>
+        </GlassCard>
       )}
 
       {tab === 'fornecedores' && (
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle>Fornecedores</CardTitle>
+        <GlassCard>
+          <div className="flex flex-row items-center justify-between">
+            <h3 className="text-sm font-semibold text-verde-950">Fornecedores</h3>
             <Button variante="primario" tamanho="sm" onClick={() => abrirDialog('fornecedor')}>
               <Plus className="h-4 w-4" /> Novo fornecedor
             </Button>
-          </CardHeader>
-          <CardContent>
+          </div>
+          <div className="space-y-2">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -331,8 +331,8 @@ export function ConfiguracoesPage() {
                 ))}
               </TableBody>
             </Table>
-          </CardContent>
-        </Card>
+          </div>
+        </GlassCard>
       )}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
