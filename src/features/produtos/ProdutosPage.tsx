@@ -1,12 +1,13 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { UtensilsCrossed, Plus, Trash2, ArrowLeft, Upload } from 'lucide-react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { UtensilsCrossed, Plus, Trash2, ArrowLeft, Upload, Check, GripVertical } from 'lucide-react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Reorder } from 'motion/react'
 import { supabase } from '@/lib/supabase'
 import { useRestaurante } from '@/hooks/useRestaurante'
 import { PageHeader } from '@/components/ui/page-header'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { GlassCard, SegmentedTabs, AnimatedButton } from '@/components/glass'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -55,8 +56,17 @@ function ProdutosLista() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { data: restaurante } = useRestaurante()
-  const [dialogOpen, setDialogOpen] = useState(false)
+  const [params, setParams] = useSearchParams()
+  const [dialogOpen, setDialogOpen] = useState(params.get('novo') === '1')
+  const [filtro, setFiltro] = useState('todos')
   const [form, setForm] = useState({ nome: '', categoria_id: '', descricao: '', rendimento_porcoes: '1', preco_praticado: '' })
+
+  useEffect(() => {
+    if (params.get('novo') === '1') {
+      params.delete('novo')
+      setParams(params, { replace: true })
+    }
+  }, [params, setParams])
 
   const { data: produtos, isLoading } = useQuery({
     queryKey: ['produtos-precificacao', restaurante?.id],
@@ -104,28 +114,60 @@ function ProdutosLista() {
     onError: (e) => toast.error(erroAmigavel(e)),
   })
 
+  const filtrados = useMemo(() => {
+    const lista = produtos ?? []
+    if (filtro === 'risco') return lista.filter((p) => p.status === 'abaixo_meta' || p.status === 'sem_preco')
+    if (filtro === 'sem_ficha') return lista.filter((p) => p.status === 'sem_ficha')
+    return lista
+  }, [produtos, filtro])
+
   const grupos = useMemo(() => {
     const map = new Map<string, { nome: string; itens: ProdutoView[] }>()
-    for (const p of produtos ?? []) {
+    for (const p of filtrados) {
       const catNome = categorias?.find((c) => c.id === p.categoria_id)?.nome ?? 'Sem categoria'
       const key = p.categoria_id ?? 'sem'
       if (!map.has(key)) map.set(key, { nome: catNome, itens: [] })
       map.get(key)!.itens.push(p)
     }
     return [...map.values()].sort((a, b) => a.nome.localeCompare(b.nome))
-  }, [produtos, categorias])
+  }, [filtrados, categorias])
+
+  const contagem = useMemo(() => {
+    const lista = produtos ?? []
+    return {
+      todos: lista.length,
+      risco: lista.filter((p) => p.status === 'abaixo_meta' || p.status === 'sem_preco').length,
+      sem_ficha: lista.filter((p) => p.status === 'sem_ficha').length,
+    }
+  }, [produtos])
 
   return (
     <div className="space-y-6">
-      <PageHeader titulo="Produtos" descricao="Cardápio com ficha técnica e precificação" icon={UtensilsCrossed} acaoLabel="Novo produto" onAcao={() => setDialogOpen(true)} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SegmentedTabs
+          idGrupo="produtos-status"
+          valor={filtro}
+          onChange={setFiltro}
+          segmentos={[
+            { valor: 'todos', rotulo: 'Todos', contador: contagem.todos },
+            { valor: 'risco', rotulo: 'Em risco', contador: contagem.risco },
+            { valor: 'sem_ficha', rotulo: 'Sem ficha', contador: contagem.sem_ficha },
+          ]}
+        />
+        <AnimatedButton tamanho="sm" onClick={() => setDialogOpen(true)}>
+          <Plus className="h-4 w-4" /> Novo produto
+        </AnimatedButton>
+      </div>
 
       {isLoading ? (
-        <div className="h-40 animate-pulse bg-slate-100 rounded-lg" />
+        <div className="glass h-40 animate-pulse rounded-3xl" />
       ) : grupos.length > 0 ? (
         grupos.map((g) => (
-          <Card key={g.nome}>
-            <CardHeader><CardTitle className="text-base">{g.nome}</CardTitle></CardHeader>
-            <CardContent>
+          <GlassCard key={g.nome} padding="none" className="overflow-hidden">
+            <div className="border-b border-white/40 bg-white/30 px-5 py-3">
+              <h3 className="text-sm font-semibold text-verde-950">{g.nome}</h3>
+            </div>
+            <div className="p-2">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -155,8 +197,8 @@ function ProdutosLista() {
                   })}
                 </TableBody>
               </Table>
-            </CardContent>
-          </Card>
+            </div>
+          </GlassCard>
         ))
       ) : (
         <EmptyState icon={UtensilsCrossed} titulo="Nenhum produto" descricao="Cadastre produtos do cardápio e monte a ficha técnica para calcular o preço ideal." acaoLabel="Cadastrar produto" onAcao={() => setDialogOpen(true)} />
@@ -195,6 +237,9 @@ function ProdutoDetalhe({ id }: { id: string }) {
   const { data: restaurante } = useRestaurante()
   const [novoItem, setNovoItem] = useState({ tipo: 'insumo' as 'insumo' | 'pre_preparo', ref_id: '', quantidade: '' })
   const [precoEdit, setPrecoEdit] = useState<string | null>(null)
+  const [canalSel, setCanalSel] = useState<string | null>(null)
+  const [descontoSim, setDescontoSim] = useState(0)
+  const [ordenados, setOrdenados] = useState<any[]>([])
 
   const { data: produto } = useQuery({
     queryKey: ['produto', id],
@@ -216,6 +261,20 @@ function ProdutoDetalhe({ id }: { id: string }) {
       if (error) throw error
       return (data ?? []) as any[]
     },
+  })
+
+  useEffect(() => {
+    if (itens) setOrdenados(itens)
+  }, [itens])
+
+  const reordenar = useMutation({
+    mutationFn: async (lista: any[]) => {
+      await Promise.all(
+        lista.map((it, i) => supabase.from('ficha_itens').update({ ordem: i + 1 }).eq('id', it.id)),
+      )
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['ficha-itens', id] }),
+    onError: (e) => toast.error(erroAmigavel(e)),
   })
 
   const { data: insumos } = useQuery({
@@ -337,7 +396,7 @@ function ProdutoDetalhe({ id }: { id: string }) {
     onError: (e) => toast.error(erroAmigavel(e)),
   })
 
-  if (!produto || !calculo) return <div className="h-40 animate-pulse bg-slate-100 rounded-lg" />
+  if (!produto || !calculo) return <div className="glass h-40 animate-pulse rounded-3xl" />
   const statusReal = (itens?.length ?? 0) === 0 ? 'sem_ficha' : statusProduto({
     qtdItens: itens?.length ?? 0,
     precoPraticado: produto.preco_praticado,
@@ -345,49 +404,58 @@ function ProdutoDetalhe({ id }: { id: string }) {
     lucroPctMeta: calculo.lucroPct,
   })
 
+  const precoPraticadoSim = precoEdit != null ? parseMoedaBR(precoEdit) : (produto.preco_praticado ?? 0)
+  const lucroSim =
+    precoPraticadoSim > 0
+      ? lucroLiquidoPct(precoPraticadoSim * (1 - descontoSim / 100), calculo.porcao, indices?.dv_pct ?? 0, indices?.df_pct ?? 0)
+      : null
+
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-3">
         <Button variante="fantasma" tamanho="sm" onClick={() => navigate('/produtos')}><ArrowLeft className="h-4 w-4" /> Voltar</Button>
-        <Button variante="contorno" tamanho="sm" onClick={() => navigate('/importacoes?tipo=ficha_produto')}><Upload className="h-4 w-4" /> Importar ficha</Button>
+        <AnimatedButton variante="secundario" tamanho="sm" glow onClick={() => navigate('/importacoes?tipo=ficha_produto')}><Upload className="h-4 w-4" /> Importar ficha</AnimatedButton>
       </div>
       <PageHeader titulo={produto.nome} descricao={produto.descricao ?? `Rendimento: ${numero(produto.rendimento_porcoes)} porções`} icon={UtensilsCrossed} />
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="lg:col-span-2 space-y-4">
-          <Card>
-            <CardHeader><CardTitle>Ficha técnica</CardTitle></CardHeader>
-            <CardContent className="space-y-4">
-              {itens && itens.length > 0 ? (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Ingrediente</TableHead>
-                      <TableHead>Tipo</TableHead>
-                      <TableHead>Quantidade</TableHead>
-                      <TableHead>Custo</TableHead>
-                      <TableHead className="text-right">Ações</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {itens.map((item: any) => (
-                      <TableRow key={item.id}>
-                        <TableCell className="font-medium">{item.insumo?.nome ?? item.pp?.nome ?? '—'}</TableCell>
-                        <TableCell><Badge tom={item.insumo_id ? 'verde' : 'ambar'}>{item.insumo_id ? 'Insumo' : 'Pré-preparo'}</Badge></TableCell>
-                        <TableCell>{numero(item.quantidade)} {item.insumo?.unidade_uso ?? item.pp?.unidade_rendimento ?? ''}</TableCell>
-                        <TableCell>{moeda(custoItem(item))}</TableCell>
-                        <TableCell className="text-right">
-                          <Button variante="fantasma" tamanho="sm" onClick={() => remover.mutate(item.id)}><Trash2 className="h-4 w-4 text-red-600" /></Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+          <GlassCard>
+            <h3 className="mb-3 text-sm font-semibold text-verde-950">Ficha técnica</h3>
+            <div className="space-y-4">
+              {ordenados.length > 0 ? (
+                <Reorder.Group axis="y" values={ordenados} onReorder={setOrdenados} className="space-y-1.5">
+                  {ordenados.map((item: any) => (
+                    <Reorder.Item
+                      key={item.id}
+                      value={item}
+                      onDragEnd={() => reordenar.mutate(ordenados)}
+                      className="flex cursor-grab items-center gap-3 rounded-xl border border-white/50 bg-white/50 px-3 py-2.5 shadow-sm transition-shadow active:cursor-grabbing"
+                      whileDrag={{ scale: 1.02, boxShadow: '0 12px 32px rgba(12,46,31,0.18)' }}
+                    >
+                      <GripVertical className="h-4 w-4 shrink-0 text-slate-300" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-verde-950">{item.insumo?.nome ?? item.pp?.nome ?? '—'}</p>
+                        <p className="text-xs text-slate-500">
+                          {numero(item.quantidade)} {item.insumo?.unidade_uso ?? item.pp?.unidade_rendimento ?? ''}
+                        </p>
+                      </div>
+                      <Badge tom={item.insumo_id ? 'verde' : 'ambar'}>{item.insumo_id ? 'Insumo' : 'Pré-preparo'}</Badge>
+                      <span className="w-20 text-right text-sm font-semibold tnum">{moeda(custoItem(item))}</span>
+                      <Button variante="ghost" tamanho="sm" onClick={(e) => { e.stopPropagation(); remover.mutate(item.id) }}>
+                        <Trash2 className="h-4 w-4 text-red-500" />
+                      </Button>
+                    </Reorder.Item>
+                  ))}
+                </Reorder.Group>
               ) : (
-                <p className="text-sm text-slate-500 py-6 text-center">Ficha vazia — adicione ingredientes abaixo.</p>
+                <p className="py-6 text-center text-sm text-slate-500">Ficha vazia — adicione ingredientes abaixo.</p>
+              )}
+              {ordenados.length > 1 && (
+                <p className="text-center text-[11px] text-slate-400">Arraste para reordenar a ficha</p>
               )}
 
-              <div className="rounded-lg border border-dashed border-slate-300 p-4 space-y-3">
+              <div className="rounded-2xl border border-dashed border-slate-300/80 bg-white/30 p-4 space-y-3">
                 <p className="text-sm font-medium text-slate-700">Adicionar ingrediente</p>
                 <div className="grid grid-cols-3 gap-3">
                   <Select value={novoItem.tipo} onChange={(e) => setNovoItem({ ...novoItem, tipo: e.target.value as 'insumo' | 'pre_preparo', ref_id: '' })}>
@@ -402,63 +470,136 @@ function ProdutoDetalhe({ id }: { id: string }) {
                   </Select>
                   <Input inputMode="decimal" placeholder="Qtd." value={novoItem.quantidade} onChange={(e) => setNovoItem({ ...novoItem, quantidade: e.target.value })} />
                 </div>
-                <Button variante="primario" tamanho="sm" onClick={() => adicionar.mutate()} disabled={adicionar.isPending}>
+                <AnimatedButton tamanho="sm" onClick={() => adicionar.mutate()} disabled={adicionar.isPending}>
                   <Plus className="h-4 w-4" /> Adicionar
-                </Button>
+                </AnimatedButton>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </GlassCard>
         </div>
 
         <div>
-          <Card className="sticky top-6">
-            <CardHeader><CardTitle>Painel de preço</CardTitle></CardHeader>
-            <CardContent className="space-y-3">
-              <Linha label="Custo da porção" valor={moeda(calculo.porcao)} />
-              <Linha label="Custo total da ficha" valor={moeda(calculo.custoTotal)} />
-              <div className="border-t border-slate-100 pt-3 space-y-2">
-                <Linha label="DV% + DF% + meta lucro" valor={percentual(calculo.soma)} />
-                <Linha label="Preço sugerido" valor={calculo.precoS ? moeda(calculo.precoS) : '—'} destaque />
-                <Linha label="Markup" valor={calculo.mk ? `${calculo.mk.toFixed(2)}×` : '—'} />
-              </div>
-
-              <div className="border-t border-slate-100 pt-3 space-y-2">
-                <Label className="text-xs text-slate-500">Preço praticado (R$)</Label>
-                <div className="flex gap-2">
-                  <Input
-                    inputMode="decimal"
-                    value={precoEdit ?? (produto.preco_praticado?.toString() ?? '')}
-                    onChange={(e) => setPrecoEdit(e.target.value)}
-                    placeholder="0,00"
-                    className="h-9"
-                  />
-                  <Button variante="primario" tamanho="sm" onClick={() => salvarPreco.mutate(precoEdit ? parseMoedaBR(precoEdit) : null)} disabled={salvarPreco.isPending}>
-                    Aplicar
+          <GlassCard forte className="sticky top-24 space-y-4">
+            <h3 className="text-sm font-semibold text-verde-950">Painel de preço</h3>
+            <Linha label="Custo da porção" valor={moeda(calculo.porcao)} />
+            <Linha label="Custo total da ficha" valor={moeda(calculo.custoTotal)} />
+            <div className="space-y-2 border-t border-slate-200/60 pt-3">
+              <Linha label="DV% + DF% + meta lucro" valor={percentual(calculo.soma)} />
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs text-slate-500">Preço sugerido</p>
+                  <p className="text-xl font-bold text-verde-800 tnum">{calculo.precoS ? moeda(calculo.precoS) : '—'}</p>
+                </div>
+                {calculo.precoS && (
+                  <Button variante="contorno" tamanho="sm" onClick={() => setPrecoEdit(calculo.precoS!.toFixed(2).replace('.', ','))}>
+                    Aplicar sugerido
                   </Button>
-                </div>
+                )}
               </div>
+              <Linha label="Markup" valor={calculo.mk ? `${calculo.mk.toFixed(2)}×` : '—'} />
+            </div>
 
-              <div className="border-t border-slate-100 pt-3 space-y-2 text-sm">
-                <Linha label="CMV" valor={calculo.cmv != null ? percentual(calculo.cmv) : '—'} />
-                <Linha label="Margem de contribuição" valor={calculo.mcPct != null ? percentual(calculo.mcPct) : '—'} />
-                <Linha label="Lucro líquido" valor={calculo.lucroPctReal != null ? percentual(calculo.lucroPctReal) : '—'} />
-                <Linha label="Desconto máx. seguro" valor={calculo.descontoMax != null ? percentual(calculo.descontoMax) : '—'} />
+            <div className="space-y-2 border-t border-slate-200/60 pt-3">
+              <Label className="text-xs text-slate-500">Preço praticado (R$)</Label>
+              <div className="flex gap-2">
+                <Input
+                  inputMode="decimal"
+                  value={precoEdit ?? (produto.preco_praticado?.toString() ?? '')}
+                  onChange={(e) => setPrecoEdit(e.target.value)}
+                  placeholder="0,00"
+                  className="h-9 bg-white/70"
+                />
+                <AnimatedButton tamanho="sm" onClick={() => salvarPreco.mutate(precoEdit ? parseMoedaBR(precoEdit) : null)} disabled={salvarPreco.isPending}>
+                  Salvar
+                </AnimatedButton>
               </div>
+            </div>
 
-              {calculo.canais.length > 0 && (
-                <div className="border-t border-slate-100 pt-3 space-y-2">
-                  <p className="text-xs font-medium text-slate-500">Preço por canal</p>
-                  {calculo.canais.map((c) => (
-                    <Linha key={c.nome} label={c.nome} valor={c.preco ? moeda(c.preco) : '—'} />
-                  ))}
+            <div className="space-y-2 border-t border-slate-200/60 pt-3 text-sm">
+              <Linha label="CMV" valor={calculo.cmv != null ? percentual(calculo.cmv) : '—'} />
+              <Linha label="Margem de contribuição" valor={calculo.mcPct != null ? percentual(calculo.mcPct) : '—'} />
+              <Linha label="Lucro líquido" valor={calculo.lucroPctReal != null ? percentual(calculo.lucroPctReal) : '—'} />
+              <Linha label="Desconto máx. seguro" valor={calculo.descontoMax != null ? percentual(calculo.descontoMax) : '—'} />
+            </div>
+
+            {/* mini-simulador de desconto */}
+            {precoPraticadoSim > 0 && (
+              <div className="space-y-2 rounded-2xl bg-white/40 p-3 ring-1 ring-white/50">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-slate-600">Simular desconto</span>
+                  <span className="font-bold text-ambar-600 tnum">-{descontoSim}%</span>
                 </div>
-              )}
+                <input
+                  type="range"
+                  min={0}
+                  max={40}
+                  step={1}
+                  value={descontoSim}
+                  onChange={(e) => setDescontoSim(Number(e.target.value))}
+                  className="w-full accent-amber-500"
+                />
+                {descontoSim > 0 && (
+                  <div className="space-y-1 text-xs">
+                    <Linha label="Preço com desconto" valor={moeda(precoPraticadoSim * (1 - descontoSim / 100))} />
+                    <Linha
+                      label="Lucro resultante"
+                      valor={
+                        lucroSim == null
+                          ? '—'
+                          : `${lucroSim.toFixed(1).replace('.', ',')}% ${lucroSim >= calculo.lucroPct ? '· dentro da meta' : '· abaixo da meta'}`
+                      }
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
-              <Badge tom={statusReal === 'ok' ? 'verde' : statusReal === 'abaixo_meta' ? 'vermelho' : statusReal === 'sem_preco' ? 'ambar' : 'padrao'} className="w-full justify-center">
-                {statusLabel(statusReal).label}
-              </Badge>
-            </CardContent>
-          </Card>
+            {/* preço por canal — seletor estilo checkout */}
+            {calculo.canais.length > 0 && (
+              <div className="space-y-2 border-t border-slate-200/60 pt-3">
+                <p className="text-xs font-medium text-slate-500">Preço por canal</p>
+                <div className="space-y-1.5">
+                  {calculo.canais.map((c) => {
+                    const sel = canalSel === c.nome
+                    return (
+                      <button
+                        key={c.nome}
+                        onClick={() => setCanalSel(sel ? null : c.nome)}
+                        className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-sm transition-all ${
+                          sel
+                            ? 'border-verde-600/50 bg-verde-800 text-white shadow-sm'
+                            : 'border-white/50 bg-white/40 text-slate-700 hover:bg-white/70'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 font-medium">
+                          {c.nome}
+                          {sel && <Check className="h-3.5 w-3.5 text-ambar-400" />}
+                        </span>
+                        <span className="font-semibold tnum">{c.preco ? moeda(c.preco) : '—'}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+                {canalSel && (
+                  <Button
+                    variante="secundario"
+                    tamanho="sm"
+                    className="w-full"
+                    onClick={() => {
+                      const c = calculo.canais.find((x) => x.nome === canalSel)
+                      if (c?.preco) setPrecoEdit(c.preco.toFixed(2).replace('.', ','))
+                    }}
+                  >
+                    Usar preço de {canalSel}
+                  </Button>
+                )}
+              </div>
+            )}
+
+            <Badge tom={statusReal === 'ok' ? 'verde' : statusReal === 'abaixo_meta' ? 'vermelho' : statusReal === 'sem_preco' ? 'ambar' : 'padrao'} className="w-full justify-center">
+              {statusLabel(statusReal).label}
+            </Badge>
+          </GlassCard>
         </div>
       </div>
     </div>
