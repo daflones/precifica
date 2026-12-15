@@ -1,6 +1,6 @@
 # PROGRESSO — Redesign Precifica
 
-Atualizado: 2026-12-15 · Etapa atual: E1
+Atualizado: 2026-12-15 · Etapa atual: E1 (concluida) → proxima: E2
 
 Legenda: ⬜ pendente · 🟨 em andamento · ✅ concluída · ⛔ bloqueada
 
@@ -9,10 +9,10 @@ Legenda: ⬜ pendente · 🟨 em andamento · ✅ concluída · ⛔ bloqueada
 - ✅ E0.2 Auditoria inicial → AUDITORIA.md (0bb8843, 2026-12-15)
 
 ## E1 — Fundação do design system Precifica Glass
-- ✅ E1.1 Tokens: vidro, blobs, ruído, sombras em index.css (pendente hash)
-- ✅ E1.2 Primitivos: GlassSurface, GlassCard, GlassPanel (pendente hash)
-- ✅ E1.3 AnimatedButton, SegmentedTabs, KpiCard, StatPill, CountUp, DeltaArrow (pendente hash)
-- ✅ E1.4 COMPONENTES.md atualizado (pendente hash)
+- ✅ E1.1 Tokens: vidro, blobs, ruído, sombras em index.css (216ca85)
+- ✅ E1.2 Primitivos: GlassSurface, GlassCard, GlassPanel (216ca85)
+- ✅ E1.3 AnimatedButton, SegmentedTabs, KpiCard, StatPill, CountUp, DeltaArrow (216ca85)
+- ✅ E1.4 COMPONENTES.md atualizado (216ca85)
 
 ## E2 — Shell
 - ⬜ E2.1 FloatingSidebar (expandida / rail / mobile drawer)
