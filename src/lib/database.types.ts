@@ -324,6 +324,52 @@ export type Database = {
           },
         ]
       }
+      conversa_ia: {
+        Row: {
+          atualizado_em: string
+          criado_em: string
+          id: string
+          importacao_id: string | null
+          restaurante_id: string
+          status: string
+          titulo: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          atualizado_em?: string
+          criado_em?: string
+          id?: string
+          importacao_id?: string | null
+          restaurante_id: string
+          status?: string
+          titulo?: string | null
+        }
+        Update: {
+          atualizado_em?: string
+          criado_em?: string
+          id?: string
+          importacao_id?: string | null
+          restaurante_id?: string
+          status?: string
+          titulo?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "conversa_ia_importacao_id_fkey"
+            columns: ["importacao_id"]
+            isOneToOne: false
+            referencedRelation: "importacoes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "conversa_ia_restaurante_id_fkey"
+            columns: ["restaurante_id"]
+            isOneToOne: false
+            referencedRelation: "restaurantes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       despesas: {
         Row: {
           ativo: boolean
@@ -1137,6 +1183,52 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "vw_restaurante_indices"
             referencedColumns: ["restaurante_id"]
+          },
+        ]
+      }
+      mensagem_ia: {
+        Row: {
+          conteudo: string
+          conversa_id: string
+          criado_em: string
+          extracao_parcial: Json | null
+          id: string
+          papel: string
+          restaurante_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          conteudo: string
+          conversa_id: string
+          criado_em?: string
+          extracao_parcial?: Json | null
+          id?: string
+          papel: string
+          restaurante_id: string
+        }
+        Update: {
+          conteudo?: string
+          conversa_id?: string
+          criado_em?: string
+          extracao_parcial?: Json | null
+          id?: string
+          papel?: string
+          restaurante_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mensagem_ia_conversa_id_fkey"
+            columns: ["conversa_id"]
+            isOneToOne: false
+            referencedRelation: "conversa_ia"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "mensagem_ia_restaurante_id_fkey"
+            columns: ["restaurante_id"]
+            isOneToOne: false
+            referencedRelation: "restaurantes"
+            referencedColumns: ["id"]
           },
         ]
       }

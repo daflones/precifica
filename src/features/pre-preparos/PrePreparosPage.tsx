@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { ChefHat, Plus, Trash2, ArrowLeft, Upload } from 'lucide-react'
+import { ChefHat, Plus, Trash2, ArrowLeft, Upload, GripVertical } from 'lucide-react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Reorder } from 'motion/react'
 import { supabase } from '@/lib/supabase'
 import { useRestaurante } from '@/hooks/useRestaurante'
 import { PageHeader } from '@/components/ui/page-header'
@@ -175,6 +176,8 @@ function PrePreparoDetalhe({ id }: { id: string }) {
     },
   })
 
+  const [ordenados, setOrdenados] = useState<any[]>([])
+
   const { data: itens } = useQuery({
     queryKey: ['pre-preparo-itens', id],
     queryFn: async () => {
@@ -186,6 +189,20 @@ function PrePreparoDetalhe({ id }: { id: string }) {
       if (error) throw error
       return (data ?? []) as any[]
     },
+  })
+
+  useEffect(() => {
+    if (itens) setOrdenados(itens)
+  }, [itens])
+
+  const reordenar = useMutation({
+    mutationFn: async (lista: any[]) => {
+      await Promise.all(
+        lista.map((it, i) => supabase.from('pre_preparo_itens').update({ ordem: i + 1 }).eq('id', it.id)),
+      )
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['pre-preparo-itens', id] }),
+    onError: (e) => toast.error(erroAmigavel(e)),
   })
 
   const { data: insumos } = useQuery({
@@ -266,31 +283,35 @@ function PrePreparoDetalhe({ id }: { id: string }) {
           <GlassCard>
             <h3 className="mb-3 text-sm font-semibold text-verde-950">Ficha técnica</h3>
             <div className="space-y-4">
-              {itens && itens.length > 0 ? (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Ingrediente</TableHead>
-                      <TableHead>Tipo</TableHead>
-                      <TableHead>Quantidade</TableHead>
-                      <TableHead className="text-right">Ações</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {itens.map((item: any) => (
-                      <TableRow key={item.id}>
-                        <TableCell className="font-medium">{item.insumo?.nome ?? item.sub?.nome ?? '—'}</TableCell>
-                        <TableCell><Badge tom={item.insumo_id ? 'verde' : 'ambar'}>{item.insumo_id ? 'Insumo' : 'Pré-preparo'}</Badge></TableCell>
-                        <TableCell>{numero(item.quantidade)} {item.insumo?.unidade_uso ?? item.sub?.unidade_rendimento ?? ''}</TableCell>
-                        <TableCell className="text-right">
-                          <Button variante="fantasma" tamanho="sm" onClick={() => remover.mutate(item.id)}><Trash2 className="h-4 w-4 text-red-600" /></Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+              {ordenados.length > 0 ? (
+                <Reorder.Group axis="y" values={ordenados} onReorder={setOrdenados} className="space-y-1.5">
+                  {ordenados.map((item: any) => (
+                    <Reorder.Item
+                      key={item.id}
+                      value={item}
+                      onDragEnd={() => reordenar.mutate(ordenados)}
+                      className="flex cursor-grab items-center gap-3 rounded-xl border border-white/50 bg-white/50 px-3 py-2.5 shadow-sm transition-shadow active:cursor-grabbing"
+                      whileDrag={{ scale: 1.02, boxShadow: '0 12px 32px rgba(12,46,31,0.18)' }}
+                    >
+                      <GripVertical className="h-4 w-4 shrink-0 text-slate-300" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-verde-950">{item.insumo?.nome ?? item.sub?.nome ?? '—'}</p>
+                        <p className="text-xs text-slate-500">
+                          {numero(item.quantidade)} {item.insumo?.unidade_uso ?? item.sub?.unidade_rendimento ?? ''}
+                        </p>
+                      </div>
+                      <Badge tom={item.insumo_id ? 'verde' : 'ambar'}>{item.insumo_id ? 'Insumo' : 'Pré-preparo'}</Badge>
+                      <Button variante="fantasma" tamanho="sm" onClick={(e) => { e.stopPropagation(); remover.mutate(item.id) }}>
+                        <Trash2 className="h-4 w-4 text-red-500" />
+                      </Button>
+                    </Reorder.Item>
+                  ))}
+                </Reorder.Group>
               ) : (
-                <p className="text-sm text-slate-500 py-6 text-center">Ficha vazia — adicione ingredientes abaixo.</p>
+                <p className="py-6 text-center text-sm text-slate-500">Ficha vazia — adicione ingredientes abaixo。</p>
+              )}
+              {ordenados.length > 1 && (
+                <p className="text-center text-[11px] text-slate-400">Arraste para reordenar</p>
               )}
 
               <div className="rounded-2xl border border-dashed border-slate-300/80 bg-white/30 p-4 space-y-3">

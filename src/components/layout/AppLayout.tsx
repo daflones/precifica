@@ -5,6 +5,7 @@ import { GlassSurface } from '@/components/glass'
 import { FloatingSidebar, SidebarMobile } from './FloatingSidebar'
 import { Topbar } from './Topbar'
 import { CommandPalette } from './CommandPalette'
+import { AiChatPanel } from '@/components/ai/AiChatPanel'
 
 export function AppLayout() {
   const [colapsada, setColapsada] = useState(() => localStorage.getItem('sidebar-colapsada') === '1')
@@ -59,6 +60,7 @@ export function AppLayout() {
       </div>
 
       <CommandPalette aberto={buscaAberta} onFechar={() => setBuscaAberta(false)} />
+      <AiChatPanel />
     </GlassSurface>
   )
 }

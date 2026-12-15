@@ -12,6 +12,7 @@ import { supabase } from '@/lib/supabase'
 import { useRestaurante } from '@/hooks/useRestaurante'
 import { useAuth } from '@/lib/auth'
 import { GlassCard, GlassPanel, KpiCard, DeltaArrow, AnimatedButton } from '@/components/glass'
+import { EVENTO_ABRIR_ASSISTENTE } from '@/components/ai/AiChatPanel'
 import { Badge } from '@/components/ui/badge'
 import { toast } from 'sonner'
 import { moeda, percentual, tempoRelativo } from '@/lib/formatadores'
@@ -244,6 +245,13 @@ export function DashboardPage() {
           </p>
         </div>
         <div className="flex gap-2">
+          <AnimatedButton
+            variante="contorno"
+            tamanho="sm"
+            onClick={() => window.dispatchEvent(new Event(EVENTO_ABRIR_ASSISTENTE))}
+          >
+            <Sparkles className="h-3.5 w-3.5" /> Perguntar à IA
+          </AnimatedButton>
           <AnimatedButton variante="contorno" tamanho="sm" onClick={() => navigate('/importacoes?tipo=nota_fiscal')}>
             <FileUp className="h-3.5 w-3.5" /> Importar nota
           </AnimatedButton>
