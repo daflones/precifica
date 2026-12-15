@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -8,7 +8,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useRestaurante } from '@/hooks/useRestaurante'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { GlassCard } from '@/components/glass'
 import { Button } from '@/components/ui/button'
 import { Input, Select } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -102,6 +102,27 @@ export function RevisaoImportacao() {
     },
     refetchInterval: (q) => (q.state.data?.status === 'processando' ? 3000 : false),
   })
+
+  // Realtime: a função de extração roda em background; escuta o UPDATE
+  // para a tela virar de "processando" para "em_revisao" sem polling.
+  useEffect(() => {
+    if (!id) return
+    const channel = supabase
+      .channel(`importacao:${id}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'precifica', table: 'importacoes', filter: `id=eq.${id}` },
+        (payload) => {
+          queryClient.setQueryData(['importacao', id], payload.new)
+          queryClient.invalidateQueries({ queryKey: ['importacao-itens', id] })
+          queryClient.invalidateQueries({ queryKey: ['importacoes'] })
+        },
+      )
+      .subscribe()
+    return () => {
+      void supabase.removeChannel(channel)
+    }
+  }, [id, queryClient])
 
   const status = imp?.status ?? ''
   const editavel = status === 'em_revisao'
@@ -399,9 +420,9 @@ export function RevisaoImportacao() {
         )}
       </div>
 
-      <Card>
-        <CardHeader><CardTitle>Dados do documento</CardTitle></CardHeader>
-        <CardContent>
+      <GlassCard>
+        <h3 className="mb-3 text-sm font-semibold text-verde-950">Dados do documento</h3>
+        <div>
           {imp.tipo === 'nota_fiscal' ? (
             <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div>
@@ -447,12 +468,12 @@ export function RevisaoImportacao() {
               </div>
             </dl>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </GlassCard>
 
       {status === 'processando' && (
-        <Card>
-          <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
+        <GlassCard>
+          <div className="flex flex-col items-center gap-3 py-12 text-center">
             <Loader2 className="h-10 w-10 animate-spin text-verde-700" />
             <div>
               <h3 className="text-base font-semibold text-verde-950">Extraindo dados do documento</h3>
@@ -460,13 +481,13 @@ export function RevisaoImportacao() {
                 Isso pode levar alguns instantes. A página atualiza automaticamente.
               </p>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </GlassCard>
       )}
 
       {status === 'erro' && (
-        <Card className="border-red-200 bg-red-50">
-          <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
+        <GlassCard className="border-red-200/70 bg-red-50/60">
+          <div className="flex flex-col items-center gap-3 py-10 text-center">
             <AlertTriangle className="h-10 w-10 text-red-600" />
             <div>
               <h3 className="text-base font-semibold text-red-800">Falha ao processar a importação</h3>
@@ -476,14 +497,14 @@ export function RevisaoImportacao() {
               {tentarNovamente.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               Tentar novamente
             </Button>
-          </CardContent>
-        </Card>
+          </div>
+        </GlassCard>
       )}
 
       {status !== 'processando' && status !== 'erro' && (
-        <Card>
-          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-            <CardTitle>Itens extraídos ({itens?.length ?? 0})</CardTitle>
+        <GlassCard>
+          <div className="mb-3 flex flex-row flex-wrap items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold text-verde-950">Itens extraídos ({itens?.length ?? 0})</h3>
             {editavel && (
               <div className="flex items-center gap-2">
                 <Input
@@ -494,8 +515,8 @@ export function RevisaoImportacao() {
                 />
               </div>
             )}
-          </CardHeader>
-          <CardContent>
+          </div>
+          <div>
             {carregandoItens ? (
               <div className="space-y-2">
                 <Skeleton className="h-10 w-full" />
@@ -678,8 +699,8 @@ export function RevisaoImportacao() {
                 descricao="A extração não encontrou itens neste documento. Você pode tentar novamente ou descartar a importação."
               />
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </GlassCard>
       )}
 
       <Dialog open={Boolean(novoItem)} onOpenChange={(open) => { if (!open) setNovoItem(null) }}>

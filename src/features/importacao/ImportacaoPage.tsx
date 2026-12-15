@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -6,7 +6,8 @@ import { FileUp, Upload, FileText, Image as ImageIcon, FileCode, Loader2, Inbox 
 import { supabase } from '@/lib/supabase'
 import { useRestaurante } from '@/hooks/useRestaurante'
 import { PageHeader } from '@/components/ui/page-header'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { GlassCard } from '@/components/glass'
+import { DropZone } from '@/components/glass/DropZone'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Select } from '@/components/ui/input'
@@ -45,9 +46,7 @@ export function ImportacaoPage() {
   const [formato, setFormato] = useState<string>('xml')
   const [arquivo, setArquivo] = useState<File | null>(null)
   const [texto, setTexto] = useState('')
-  const [arrastando, setArrastando] = useState(false)
   const [enviando, setEnviando] = useState(false)
-  const inputRef = useRef<HTMLInputElement>(null)
 
   const { data: importacoes, isLoading } = useQuery({
     queryKey: ['importacoes', restaurante?.id],
@@ -125,23 +124,26 @@ export function ImportacaoPage() {
     setTipo(tipoInicial); setFormato(tipoInicial === 'nota_fiscal' ? 'xml' : 'imagem'); setArquivo(null); setTexto('')
   }
 
-  const dropProps = {
-    onDragOver: (e: React.DragEvent) => { e.preventDefault(); setArrastando(true) },
-    onDragLeave: () => setArrastando(false),
-    onDrop: (e: React.DragEvent) => {
-      e.preventDefault(); setArrastando(false)
-      const f = e.dataTransfer.files?.[0]
-      if (f) { setArquivo(f); setFormato(formatoParaArquivo(f)) }
-    },
-  }
-
   return (
     <div className="space-y-6">
       <PageHeader titulo="Importações" descricao="Notas fiscais e fichas técnicas com revisão antes de salvar" icon={FileUp} acaoLabel="Nova importação" onAcao={() => { resetForm(); setDialogOpen(true) }} />
 
-      <Card>
-        <CardHeader><CardTitle>Histórico de importações</CardTitle></CardHeader>
-        <CardContent>
+      <GlassCard padding="sm">
+        <DropZone
+          grande
+          titulo="Arraste uma nota ou ficha para começar"
+          subtitulo="XML de NF-e, foto, PDF ou imagem — a IA extrai e você revisa antes de salvar"
+          onArquivo={(f) => {
+            setArquivo(f)
+            setFormato(formatoParaArquivo(f))
+            setDialogOpen(true)
+          }}
+        />
+      </GlassCard>
+
+      <GlassCard>
+        <h3 className="mb-3 text-sm font-semibold text-verde-950">Histórico de importações</h3>
+        <div>
           {isLoading ? (
             <div className="h-40 animate-pulse bg-slate-100 rounded-lg" />
           ) : importacoes && importacoes.length > 0 ? (
@@ -188,8 +190,8 @@ export function ImportacaoPage() {
           ) : (
             <EmptyState icon={Inbox} titulo="Nenhuma importação" descricao="Importe uma nota fiscal (XML, foto ou PDF) ou uma ficha de produto para criar itens automaticamente — tudo passa por revisão antes de salvar." acaoLabel="Importar agora" onAcao={() => setDialogOpen(true)} />
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </GlassCard>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="max-w-lg">
@@ -218,26 +220,12 @@ export function ImportacaoPage() {
             </div>
 
             {formato !== 'texto' ? (
-              <div
-                {...dropProps}
-                onClick={() => inputRef.current?.click()}
-                className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-8 text-center transition-colors ${arrastando ? 'border-verde-600 bg-verde-50' : 'border-slate-300 bg-slate-50/50 hover:border-verde-500 hover:bg-verde-50/40'}`}
-              >
-                <Upload className={`h-8 w-8 ${arrastando ? 'text-verde-700' : 'text-slate-400'}`} />
-                <p className="mt-2 text-sm font-medium text-slate-700">
-                  {arquivo ? arquivo.name : 'Arraste o arquivo aqui ou clique para escolher'}
-                </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  {tipo === 'nota_fiscal' && formato === 'xml' ? 'XML da NF-e (.xml)' : 'Imagem ou PDF (máx. 20 MB)'}
-                </p>
-                <input
-                  ref={inputRef}
-                  type="file"
-                  className="hidden"
-                  accept={formato === 'xml' ? '.xml,text/xml' : formato === 'pdf' ? '.pdf,application/pdf' : 'image/*,.pdf'}
-                  onChange={(e) => setArquivo(e.target.files?.[0] ?? null)}
-                />
-              </div>
+              <DropZone
+                arquivo={arquivo}
+                onArquivo={(f) => { setArquivo(f); setFormato(formatoParaArquivo(f)) }}
+                aceitar={formato === 'xml' ? '.xml,text/xml' : formato === 'pdf' ? '.pdf,application/pdf' : 'image/*,.pdf'}
+                subtitulo={tipo === 'nota_fiscal' && formato === 'xml' ? 'XML da NF-e (.xml)' : 'Imagem ou PDF (máx. 20 MB)'}
+              />
             ) : (
               <div className="space-y-1.5">
                 <Label>Conteúdo</Label>
