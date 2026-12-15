@@ -44,14 +44,15 @@ Legenda: ⬜ pendente · 🟨 em andamento · ✅ concluída · ⛔ bloqueada
 - ✅ E8.2 AiChatPanel: painel lateral de vidro, bolhas, chips, anexo, CTA de revisão
 
 ## E9 — Drag & drop e gestos globais
-- ✅ E9.1 Reordenação de fichas (produto já tinha; pré-preparo adicionado)
+- ✅ E9.1 Reordenação de fichas (produto já tinha; pré-preparo adicionado) (368a719)
 - 🟨 E9.2 Swipes mobile / micro-interações finais (parcial — whileTap já difuso)
 
 ## E8-extra — Entrada (fora do índice, Seção 8 da spec)
 - ✅ Login/Cadastro/Onboarding com AuthShell (painel de marca + vidro) (9020530)
 
 ## E10 — Performance, a11y, responsivo, testes
-- 🟨 E10.1 Code-splitting, contraste, testes dos primitivos, docs finais
+- ✅ E10.1 Code-splitting por rota + manualChunks vendors (index 858→488kB) (c272eac)
+- ✅ E10.2 Testes dos primitivos novos (glass.test.tsx, 5 testes — 24 total)
 
 ## Bloqueios e perguntas ao usuário
 - (nenhum)
