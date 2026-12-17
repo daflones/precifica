@@ -9,13 +9,15 @@ import { useRestaurante } from '@/hooks/useRestaurante'
 import { PageHeader } from '@/components/ui/page-header'
 import { GlassCard, SegmentedTabs, AnimatedButton } from '@/components/glass'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { Input, Textarea } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
 import { EmptyState } from '@/components/ui/empty-state'
+import { SelectCategoria, useCategorias } from '@/components/SelectCategoria'
+import { InsumoFormDialog } from '@/features/insumos/InsumoFormDialog'
 import { moeda, numero, percentual, parseMoedaBR, erroAmigavel } from '@/lib/formatadores'
 import {
   custoPorcao, precoSugerido, markup, cmvPct, margemContribuicaoPct, lucroLiquidoPct,
@@ -43,7 +45,6 @@ type ProdutoView = {
 }
 
 type Produto = Database['precifica']['Tables']['produtos']['Row']
-type Categoria = Database['precifica']['Tables']['categorias']['Row']
 type Canal = Database['precifica']['Tables']['canais_venda']['Row']
 
 export function ProdutosPage() {
@@ -82,14 +83,7 @@ function ProdutosLista() {
     },
   })
 
-  const { data: categorias } = useQuery({
-    queryKey: ['categorias-produto', restaurante?.id],
-    enabled: Boolean(restaurante?.id),
-    queryFn: async () => {
-      const { data } = await supabase.from('categorias').select('id, nome').eq('restaurante_id', restaurante!.id).eq('tipo', 'produto').order('ordem')
-      return (data ?? []) as Pick<Categoria, 'id' | 'nome'>[]
-    },
-  })
+  const { data: categorias } = useCategorias('produto')
 
   const criar = useMutation({
     mutationFn: async () => {
@@ -210,10 +204,7 @@ function ProdutosLista() {
           <div className="space-y-4">
             <div className="space-y-1.5"><Label>Nome</Label><Input value={form.nome} onChange={(e) => setForm({ ...form, nome: e.target.value })} placeholder="Ex.: Filé ao molho" /></div>
             <div className="space-y-1.5"><Label>Categoria</Label>
-              <Select value={form.categoria_id} onChange={(e) => setForm({ ...form, categoria_id: e.target.value })}>
-                <option value="">—</option>
-                {categorias?.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
-              </Select>
+              <SelectCategoria tipo="produto" value={form.categoria_id} onChange={(v) => setForm({ ...form, categoria_id: v })} />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5"><Label>Rendimento (porções)</Label><Input inputMode="decimal" value={form.rendimento_porcoes} onChange={(e) => setForm({ ...form, rendimento_porcoes: e.target.value })} /></div>
@@ -236,6 +227,10 @@ function ProdutoDetalhe({ id }: { id: string }) {
   const queryClient = useQueryClient()
   const { data: restaurante } = useRestaurante()
   const [novoItem, setNovoItem] = useState({ tipo: 'insumo' as 'insumo' | 'pre_preparo', ref_id: '', quantidade: '' })
+  const [insumoDialogOpen, setInsumoDialogOpen] = useState(false)
+  const [importarOpen, setImportarOpen] = useState(false)
+  const [textoImport, setTextoImport] = useState('')
+  const [enviandoImp, setEnviandoImp] = useState(false)
   const [precoEdit, setPrecoEdit] = useState<string | null>(null)
   const [canalSel, setCanalSel] = useState<string | null>(null)
   const [descontoSim, setDescontoSim] = useState(0)
@@ -299,7 +294,7 @@ function ProdutoDetalhe({ id }: { id: string }) {
     queryKey: ['pp-custos', restaurante?.id],
     enabled: Boolean(restaurante?.id),
     queryFn: async () => {
-      const { data } = await supabase.from('vw_pre_paros_custo' as never).select('pre_preparo_id, custo_unitario, rendimento_qtd, unidade_rendimento').eq('restaurante_id', restaurante!.id) as unknown as { data: any[] }
+      const { data } = await supabase.from('vw_pre_preparos_custo' as never).select('pre_preparo_id, custo_unitario, rendimento_qtd, unidade_rendimento').eq('restaurante_id', restaurante!.id) as unknown as { data: any[] }
       return new Map((data ?? []).map((v: any) => [v.pre_preparo_id, v]))
     },
   })
@@ -396,6 +391,38 @@ function ProdutoDetalhe({ id }: { id: string }) {
     onError: (e) => toast.error(erroAmigavel(e)),
   })
 
+  async function importarFicha() {
+    if (!restaurante?.id || !produto || !textoImport.trim()) return
+    setEnviandoImp(true)
+    try {
+      const { data: imp, error } = await supabase
+        .from('importacoes')
+        .insert({ restaurante_id: restaurante.id, tipo: 'ficha_produto', formato: 'texto', texto_original: `Ficha do produto "${produto.nome}":\n${textoImport}` })
+        .select('id')
+        .single()
+      if (error) throw error
+      const { error: fnErr } = await supabase.functions.invoke('extrair-importacao', { body: { importacao_id: imp.id } })
+      if (fnErr) {
+        await supabase.from('importacoes').update({ status: 'erro', erro_msg: fnErr.message }).eq('id', imp.id)
+        throw fnErr
+      }
+      toast.success('Ficha enviada — revise os itens extraídos')
+      setImportarOpen(false)
+      setTextoImport('')
+      navigate(`/importacoes/${imp.id}?produto=${id}`)
+    } catch (e) {
+      toast.error(erroAmigavel(e))
+    } finally {
+      setEnviandoImp(false)
+    }
+  }
+
+  const unidadeItem = novoItem.ref_id
+    ? novoItem.tipo === 'insumo'
+      ? insumos?.find((i) => i.id === novoItem.ref_id)?.unidade_uso
+      : prePreparos?.find((p) => p.id === novoItem.ref_id)?.unidade_rendimento
+    : undefined
+
   if (!produto || !calculo) return <div className="glass h-40 animate-pulse rounded-3xl" />
   const statusReal = (itens?.length ?? 0) === 0 ? 'sem_ficha' : statusProduto({
     qtdItens: itens?.length ?? 0,
@@ -414,7 +441,7 @@ function ProdutoDetalhe({ id }: { id: string }) {
     <div className="space-y-6">
       <div className="flex items-center gap-3">
         <Button variante="fantasma" tamanho="sm" onClick={() => navigate('/produtos')}><ArrowLeft className="h-4 w-4" /> Voltar</Button>
-        <AnimatedButton variante="secundario" tamanho="sm" glow onClick={() => navigate('/importacoes?tipo=ficha_produto')}><Upload className="h-4 w-4" /> Importar ficha</AnimatedButton>
+        <AnimatedButton variante="secundario" tamanho="sm" glow onClick={() => setImportarOpen(true)}><Upload className="h-4 w-4" /> Importar ficha</AnimatedButton>
       </div>
       <PageHeader titulo={produto.nome} descricao={produto.descricao ?? `Rendimento: ${numero(produto.rendimento_porcoes)} porções`} icon={UtensilsCrossed} />
 
@@ -462,13 +489,25 @@ function ProdutoDetalhe({ id }: { id: string }) {
                     <option value="insumo">Insumo</option>
                     <option value="pre_preparo">Pré-preparo</option>
                   </Select>
-                  <Select value={novoItem.ref_id} onChange={(e) => setNovoItem({ ...novoItem, ref_id: e.target.value })}>
+                  <Select
+                    value={novoItem.ref_id}
+                    onChange={(e) => {
+                      if (e.target.value === '__novo_insumo__') setInsumoDialogOpen(true)
+                      else setNovoItem({ ...novoItem, ref_id: e.target.value })
+                    }}
+                  >
                     <option value="">Selecione…</option>
                     {novoItem.tipo === 'insumo'
                       ? insumos?.map((i) => <option key={i.id} value={i.id}>{i.nome}</option>)
                       : prePreparos?.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
+                    {novoItem.tipo === 'insumo' && <option value="__novo_insumo__">+ Novo insumo…</option>}
                   </Select>
-                  <Input inputMode="decimal" placeholder="Qtd." value={novoItem.quantidade} onChange={(e) => setNovoItem({ ...novoItem, quantidade: e.target.value })} />
+                  <div className="relative">
+                    <Input inputMode="decimal" placeholder="Qtd." value={novoItem.quantidade} onChange={(e) => setNovoItem({ ...novoItem, quantidade: e.target.value })} className={unidadeItem ? 'pr-10' : undefined} />
+                    {unidadeItem && (
+                      <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-400">{unidadeItem}</span>
+                    )}
+                  </div>
                 </div>
                 <AnimatedButton tamanho="sm" onClick={() => adicionar.mutate()} disabled={adicionar.isPending}>
                   <Plus className="h-4 w-4" /> Adicionar
@@ -602,6 +641,35 @@ function ProdutoDetalhe({ id }: { id: string }) {
           </GlassCard>
         </div>
       </div>
+
+      <InsumoFormDialog
+        open={insumoDialogOpen}
+        onOpenChange={setInsumoDialogOpen}
+        onSalvo={(novoId) => setNovoItem((n) => ({ ...n, tipo: 'insumo', ref_id: novoId }))}
+      />
+
+      <Dialog open={importarOpen} onOpenChange={setImportarOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader><DialogTitle>Importar ficha — {produto.nome}</DialogTitle></DialogHeader>
+          <div className="space-y-1.5">
+            <Label>Ficha técnica em texto</Label>
+            <Textarea
+              rows={10}
+              value={textoImport}
+              onChange={(e) => setTextoImport(e.target.value)}
+              placeholder={'Cole ou escreva a ficha técnica. Ex.:\n\n200 g de blend\n30 g de cheddar\n2 fatias de bacon'}
+              className="font-mono text-xs"
+            />
+            <p className="text-xs text-slate-500">Cole só os ingredientes (um por linha) — o nome do produto já é identificado. A IA extrai os itens e você revisa antes de salvar.</p>
+          </div>
+          <DialogFooter>
+            <Button variante="fantasma" onClick={() => setImportarOpen(false)}>Cancelar</Button>
+            <Button variante="primario" onClick={importarFicha} disabled={enviandoImp || !textoImport.trim()}>
+              {enviandoImp ? 'Enviando…' : 'Importar e revisar'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

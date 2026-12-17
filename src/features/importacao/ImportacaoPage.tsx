@@ -73,6 +73,12 @@ export function ImportacaoPage() {
     return 'imagem'
   }
 
+  // Lote: várias fichas em um texto só, separadas por uma linha com --- (ou ***, ===).
+  // Cada trecho vira uma importação própria — a IA identifica nome e ficha de cada produto.
+  function dividirTextoEmDocumentos(txt: string): string[] {
+    return txt.split(/^\s*[-*=_~•]{3,}\s*$/m).map((p) => p.trim()).filter(Boolean)
+  }
+
   async function enviar() {
     if (!restaurante?.id) return
     const usarTexto = formato === 'texto'
@@ -81,26 +87,54 @@ export function ImportacaoPage() {
 
     setEnviando(true)
     try {
-      const fmt = usarTexto ? 'texto' : formatoParaArquivo(arquivo!)
+      if (usarTexto) {
+        const docs = dividirTextoEmDocumentos(texto)
+        const ids: string[] = []
+        for (const doc of docs) {
+          const { data: imp, error } = await supabase
+            .from('importacoes')
+            .insert({
+              restaurante_id: restaurante.id,
+              tipo: tipo as Importacao['tipo'],
+              formato: 'texto',
+              texto_original: doc,
+            })
+            .select('id')
+            .single()
+          if (error) throw error
+          ids.push(imp.id)
+        }
+        await Promise.all(ids.map(async (impId) => {
+          const { error: fnErr } = await supabase.functions.invoke('extrair-importacao', { body: { importacao_id: impId } })
+          if (fnErr) {
+            await supabase.from('importacoes').update({ status: 'erro', erro_msg: fnErr.message }).eq('id', impId)
+          }
+        }))
+        queryClient.invalidateQueries({ queryKey: ['importacoes'] })
+        toast.success(ids.length > 1 ? `${ids.length} fichas enviadas para processamento` : 'Importação enviada para processamento')
+        setDialogOpen(false)
+        resetForm()
+        if (ids.length === 1) navigate(`/importacoes/${ids[0]}`)
+        return
+      }
+
+      const fmt = formatoParaArquivo(arquivo!)
       const { data: imp, error } = await supabase
         .from('importacoes')
         .insert({
           restaurante_id: restaurante.id,
           tipo: tipo as Importacao['tipo'],
           formato: fmt as Importacao['formato'],
-          texto_original: usarTexto ? texto : null,
         })
         .select('id')
         .single()
       if (error) throw error
 
-      if (!usarTexto && arquivo) {
-        const path = `${restaurante.id}/${imp.id}/${arquivo.name.replace(/[^\w.\-() ]/g, '_')}`
-        const up = await supabase.storage.from('importacoes').upload(path, arquivo, { upsert: false })
-        if (up.error) throw up.error
-        const { error: upErr } = await supabase.from('importacoes').update({ arquivo_path: path }).eq('id', imp.id)
-        if (upErr) throw upErr
-      }
+      const path = `${restaurante.id}/${imp.id}/${arquivo!.name.replace(/[^\w.\-() ]/g, '_')}`
+      const up = await supabase.storage.from('importacoes').upload(path, arquivo!, { upsert: false })
+      if (up.error) throw up.error
+      const { error: upErr } = await supabase.from('importacoes').update({ arquivo_path: path }).eq('id', imp.id)
+      if (upErr) throw upErr
 
       const { error: fnErr } = await supabase.functions.invoke('extrair-importacao', { body: { importacao_id: imp.id } })
       if (fnErr) {
@@ -139,6 +173,15 @@ export function ImportacaoPage() {
             setDialogOpen(true)
           }}
         />
+        <div className="mt-3 flex justify-center">
+          <Button
+            variante="fantasma"
+            tamanho="sm"
+            onClick={() => { resetForm(); setTipo('ficha_produto'); setFormato('texto'); setDialogOpen(true) }}
+          >
+            <FileText className="h-4 w-4" /> ou escreva/cole a ficha em texto
+          </Button>
+        </div>
       </GlassCard>
 
       <GlassCard>
@@ -236,6 +279,11 @@ export function ImportacaoPage() {
                   placeholder={tipo === 'nota_fiscal' ? 'Cole aqui os dados da nota fiscal em texto…' : 'Cole aqui a ficha técnica em texto…'}
                   className="font-mono text-xs"
                 />
+                {tipo !== 'nota_fiscal' && (
+                  <p className="text-xs text-slate-500">
+                    Para importar várias fichas de uma vez, cole todas juntas separando cada uma com uma linha <code className="rounded bg-slate-100 px-1">---</code>. Cada ficha vira uma importação própria.
+                  </p>
+                )}
               </div>
             )}
           </div>

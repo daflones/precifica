@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -20,6 +21,7 @@ type Form = z.infer<typeof schema>
 
 export function OnboardingPage() {
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const [erro, setErro] = useState<string | null>(null)
   const [enviando, setEnviando] = useState(false)
   const { register, handleSubmit, formState } = useForm<Form>({ resolver: zodResolver(schema) })
@@ -34,6 +36,7 @@ export function OnboardingPage() {
         setEnviando(false)
         return
       }
+      await queryClient.refetchQueries({ queryKey: ['membro'] })
       navigate('/', { replace: true })
     } catch (e) {
       setErro(erroAmigavel(e))

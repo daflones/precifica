@@ -9,20 +9,15 @@ import { PageHeader } from '@/components/ui/page-header'
 import { GlassCard, DeltaArrow, AnimatedButton } from '@/components/glass'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Select } from '@/components/ui/input'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
 import { EmptyState } from '@/components/ui/empty-state'
-import { moeda, numero, dataBR, tempoRelativo, parseMoedaBR, erroAmigavel } from '@/lib/formatadores'
+import { InsumoFormDialog } from '@/features/insumos/InsumoFormDialog'
+import { moeda, numero, dataBR, tempoRelativo, erroAmigavel } from '@/lib/formatadores'
 import type { Database } from '@/lib/database.types'
 
 type Insumo = Database['precifica']['Tables']['insumos']['Row']
-type Categoria = Database['precifica']['Tables']['categorias']['Row']
-type Fornecedor = Database['precifica']['Tables']['fornecedores']['Row']
-
-const UNIDADES_USO = ['g', 'ml', 'un'] as const
 
 export function InsumosPage() {
   const navigate = useNavigate()
@@ -33,10 +28,6 @@ export function InsumosPage() {
   const [editando, setEditando] = useState<Insumo | null>(null)
   const [historicoInsumo, setHistoricoInsumo] = useState<Insumo | null>(null)
   const [busca, setBusca] = useState('')
-  const [form, setForm] = useState({
-    nome: '', unidade_compra: 'cx', unidade_uso: 'g' as string, qtd_por_embalagem: '1000',
-    preco_compra: '', fator_correcao: '1', categoria_id: '', fornecedor_id: '', ativo: true,
-  })
 
   useEffect(() => {
     if (params.get('novo') === '1') {
@@ -57,23 +48,6 @@ export function InsumosPage() {
     },
   })
 
-  const { data: categorias } = useQuery({
-    queryKey: ['categorias-insumo', restaurante?.id],
-    enabled: Boolean(restaurante?.id),
-    queryFn: async () => {
-      const { data } = await supabase.from('categorias').select('id, nome').eq('restaurante_id', restaurante!.id).eq('tipo', 'insumo').order('ordem')
-      return (data ?? []) as Pick<Categoria, 'id' | 'nome'>[]
-    },
-  })
-
-  const { data: fornecedores } = useQuery({
-    queryKey: ['fornecedores', restaurante?.id],
-    enabled: Boolean(restaurante?.id),
-    queryFn: async (): Promise<Fornecedor[]> => {
-      const { data } = await supabase.from('fornecedores').select('*').eq('restaurante_id', restaurante!.id).order('nome')
-      return data ?? []
-    },
-  })
 
   const { data: variacao } = useQuery({
     queryKey: ['insumos-variacao', restaurante?.id],
@@ -105,33 +79,6 @@ export function InsumosPage() {
     queryClient.invalidateQueries({ queryKey: ['insumos-desatualizados'] })
   }
 
-  const salvar = useMutation({
-    mutationFn: async () => {
-      if (!restaurante?.id) throw new Error('Restaurante não encontrado')
-      const payload = {
-        nome: form.nome.trim(),
-        unidade_compra: form.unidade_compra.trim() || 'un',
-        unidade_uso: form.unidade_uso,
-        qtd_por_embalagem: parseMoedaBR(form.qtd_por_embalagem) || 1,
-        preco_compra: parseMoedaBR(form.preco_compra),
-        fator_correcao: parseMoedaBR(form.fator_correcao) || 1,
-        categoria_id: form.categoria_id || null,
-        fornecedor_id: form.fornecedor_id || null,
-        ativo: form.ativo,
-      }
-      const { error } = editando
-        ? await supabase.from('insumos').update(payload).eq('id', editando.id)
-        : await supabase.from('insumos').insert({ ...payload, restaurante_id: restaurante.id })
-      if (error) throw error
-    },
-    onSuccess: () => {
-      invalidar()
-      toast.success(editando ? 'Insumo atualizado' : 'Insumo criado')
-      setDialogOpen(false); setEditando(null); resetForm()
-    },
-    onError: (e) => toast.error(erroAmigavel(e)),
-  })
-
   const excluir = useMutation({
     mutationFn: async (id: string) => {
       const { error } = await supabase.from('insumos').delete().eq('id', id)
@@ -141,25 +88,8 @@ export function InsumosPage() {
     onError: (e) => toast.error(erroAmigavel(e)),
   })
 
-  function resetForm() {
-    setForm({ nome: '', unidade_compra: 'cx', unidade_uso: 'g', qtd_por_embalagem: '1000', preco_compra: '', fator_correcao: '1', categoria_id: '', fornecedor_id: '', ativo: true })
-  }
-
   function abrir(item?: Insumo) {
     setEditando(item ?? null)
-    if (item) {
-      setForm({
-        nome: item.nome,
-        unidade_compra: item.unidade_compra,
-        unidade_uso: item.unidade_uso,
-        qtd_por_embalagem: item.qtd_por_embalagem?.toString() ?? '1',
-        preco_compra: item.preco_compra?.toString() ?? '',
-        fator_correcao: item.fator_correcao?.toString() ?? '1',
-        categoria_id: item.categoria_id ?? '',
-        fornecedor_id: item.fornecedor_id ?? '',
-        ativo: item.ativo,
-      })
-    } else resetForm()
     setDialogOpen(true)
   }
 
@@ -250,61 +180,11 @@ export function InsumosPage() {
         </div>
       </GlassCard>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{editando ? 'Editar insumo' : 'Novo insumo'}</DialogTitle>
-          </DialogHeader>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="col-span-2 space-y-1.5">
-              <Label htmlFor="nome">Nome</Label>
-              <Input id="nome" value={form.nome} onChange={(e) => setForm({ ...form, nome: e.target.value })} placeholder="Ex.: Filé mignon" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="unidade_compra">Unidade de compra</Label>
-              <Input id="unidade_compra" value={form.unidade_compra} onChange={(e) => setForm({ ...form, unidade_compra: e.target.value })} placeholder="cx, saco, kg…" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="preco_compra">Preço de compra (R$)</Label>
-              <Input id="preco_compra" inputMode="decimal" value={form.preco_compra} onChange={(e) => setForm({ ...form, preco_compra: e.target.value })} placeholder="0,00" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="unidade_uso">Unidade de uso</Label>
-              <Select id="unidade_uso" value={form.unidade_uso} onChange={(e) => setForm({ ...form, unidade_uso: e.target.value })}>
-                {UNIDADES_USO.map((u) => <option key={u} value={u}>{u}</option>)}
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="qtd_por_embalagem">Qtd. por embalagem ({form.unidade_uso})</Label>
-              <Input id="qtd_por_embalagem" inputMode="decimal" value={form.qtd_por_embalagem} onChange={(e) => setForm({ ...form, qtd_por_embalagem: e.target.value })} placeholder="1000" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="fator_correcao">Fator de correção (FC)</Label>
-              <Input id="fator_correcao" inputMode="decimal" value={form.fator_correcao} onChange={(e) => setForm({ ...form, fator_correcao: e.target.value })} placeholder="1,00" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="categoria_id">Categoria</Label>
-              <Select id="categoria_id" value={form.categoria_id} onChange={(e) => setForm({ ...form, categoria_id: e.target.value })}>
-                <option value="">—</option>
-                {categorias?.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="fornecedor_id">Fornecedor</Label>
-              <Select id="fornecedor_id" value={form.fornecedor_id} onChange={(e) => setForm({ ...form, fornecedor_id: e.target.value })}>
-                <option value="">—</option>
-                {fornecedores?.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
-              </Select>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variante="fantasma" onClick={() => setDialogOpen(false)}>Cancelar</Button>
-            <Button variante="primario" onClick={() => salvar.mutate()} disabled={salvar.isPending || !form.nome.trim()}>
-              {salvar.isPending ? 'Salvando…' : 'Salvar'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <InsumoFormDialog
+        open={dialogOpen}
+        onOpenChange={(o) => { setDialogOpen(o); if (!o) setEditando(null) }}
+        insumo={editando}
+      />
 
       <Dialog open={Boolean(historicoInsumo)} onOpenChange={(o) => !o && setHistoricoInsumo(null)}>
         <DialogContent className="max-w-lg">

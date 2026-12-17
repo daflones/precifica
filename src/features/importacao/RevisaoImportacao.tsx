@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
@@ -10,7 +10,7 @@ import { supabase } from '@/lib/supabase'
 import { useRestaurante } from '@/hooks/useRestaurante'
 import { GlassCard } from '@/components/glass'
 import { Button } from '@/components/ui/button'
-import { Input, Select } from '@/components/ui/input'
+import { Input, Select, Textarea } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -18,12 +18,13 @@ import { Badge } from '@/components/ui/badge'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { moeda, numero, dataBR, parseNumeroBR, parseMoedaBR, erroAmigavel } from '@/lib/formatadores'
+import { SelectCategoria, useCategorias } from '@/components/SelectCategoria'
 import type { Database, Json } from '@/lib/database.types'
 
 type Importacao = Database['precifica']['Tables']['importacoes']['Row']
 type Item = Database['precifica']['Tables']['importacao_itens']['Row']
 type InsumoOpt = Pick<Database['precifica']['Tables']['insumos']['Row'], 'id' | 'nome' | 'unidade_uso'>
-type PrePreparoOpt = Pick<Database['precifica']['Tables']['pre_preparos']['Row'], 'id' | 'nome'>
+type PrePreparoOpt = Pick<Database['precifica']['Tables']['pre_preparos']['Row'], 'id' | 'nome' | 'unidade_rendimento'>
 type ItemUpdate = Database['precifica']['Tables']['importacao_itens']['Update']
 
 const TIPOS: Record<string, string> = {
@@ -47,14 +48,15 @@ const STATUS_LINHA: Record<string, { label: string; tom: 'verde' | 'ambar' | 've
 }
 
 const ACOES = [
-  { valor: 'vincular', label: 'Vincular a existente' },
-  { valor: 'criar', label: 'Criar novo insumo' },
-  { valor: 'ignorar', label: 'Ignorar linha' },
+  { valor: 'vincular', label: 'Vincular' },
+  { valor: 'criar', label: 'Criar novo' },
+  { valor: 'ignorar', label: 'Ignorar' },
 ] as const
 
 const UNIDADES_USO = ['g', 'ml', 'un'] as const
 
 interface Edicao {
+  descricao?: string
   quantidade?: string
   valor_unitario?: string
   qtd_por_embalagem?: string
@@ -68,6 +70,7 @@ interface Edicao {
 interface CabecalhoFicha {
   nome?: string
   categoria?: string | null
+  categoria_id?: string | null
   rendimento?: number | null
   unidade_rendimento?: string | null
 }
@@ -79,6 +82,8 @@ function numStr(n: number | null | undefined): string {
 
 export function RevisaoImportacao() {
   const { id } = useParams<{ id: string }>()
+  const [searchParams] = useSearchParams()
+  const produtoDestino = searchParams.get('produto')
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { data: restaurante } = useRestaurante()
@@ -86,11 +91,21 @@ export function RevisaoImportacao() {
   const [edicoes, setEdicoes] = useState<Record<string, Edicao>>({})
   const [buscaInsumo, setBuscaInsumo] = useState('')
   const [novoItem, setNovoItem] = useState<Item | null>(null)
+  const [novoTipo, setNovoTipo] = useState<'insumo' | 'pre_preparo'>('insumo')
   const [confirmDescartar, setConfirmDescartar] = useState(false)
   const [formInsumo, setFormInsumo] = useState({
     nome: '', unidade_compra: 'un', unidade_uso: 'un', qtd_por_embalagem: '1',
     fator_correcao: '1', preco_compra: '',
   })
+  const [formPP, setFormPP] = useState({
+    nome: '', rendimento: '1', unidade_rendimento: 'g', modoTexto: false, fichaTexto: '',
+  })
+  const [ppItens, setPpItens] = useState<Array<{ tipo: 'insumo' | 'pre_preparo'; ref_id: string; quantidade: string }>>([])
+  const [revisaoPP, setRevisaoPP] = useState<{
+    filhaId: string
+    linhas: Array<{ descricao: string; sugestao: string; quantidade: string; unidade: string; insumoSel: string }>
+  } | null>(null)
+  const [ppNomeEditado, setPpNomeEditado] = useState(false)
 
   const { data: imp, isLoading, error } = useQuery({
     queryKey: ['importacao', id],
@@ -163,7 +178,7 @@ export function RevisaoImportacao() {
     queryFn: async (): Promise<PrePreparoOpt[]> => {
       const { data, error } = await supabase
         .from('pre_preparos')
-        .select('id, nome')
+        .select('id, nome, unidade_rendimento')
         .eq('restaurante_id', restaurante!.id)
         .eq('ativo', true)
         .order('nome')
@@ -205,6 +220,7 @@ export function RevisaoImportacao() {
 
   function payloadEdicao(e: Edicao): ItemUpdate {
     const p: ItemUpdate = {}
+    if (e.descricao !== undefined) p.descricao_original = e.descricao.trim() || 'Sem descrição'
     if (e.quantidade !== undefined) {
       p.quantidade = e.quantidade.trim() === '' ? null : parseNumeroBR(e.quantidade)
     }
@@ -263,6 +279,41 @@ export function RevisaoImportacao() {
     onError: (e) => toast.error(erroAmigavel(e)),
   })
 
+  const excluirItem = useMutation({
+    mutationFn: async (itemId: string) => {
+      const { error } = await supabase.from('importacao_itens').delete().eq('id', itemId)
+      if (error) throw error
+    },
+    onSuccess: (_, itemId) => {
+      setEdicoes((prev) => {
+        const prox = { ...prev }
+        delete prox[itemId]
+        return prox
+      })
+      invalidar()
+      toast.success('Linha excluída')
+    },
+    onError: (e) => toast.error(erroAmigavel(e)),
+  })
+
+  const adicionarItem = useMutation({
+    mutationFn: async () => {
+      if (!restaurante?.id || !id) throw new Error('Dados incompletos')
+      const ordem = (itens ?? []).reduce((m, it) => Math.max(m, it.ordem ?? 0), 0) + 1
+      const { error } = await supabase.from('importacao_itens').insert({
+        restaurante_id: restaurante.id,
+        importacao_id: id,
+        ordem,
+        descricao_original: '',
+        status_linha: 'novo',
+        acao: 'vincular',
+      })
+      if (error) throw error
+    },
+    onSuccess: () => invalidar(),
+    onError: (e) => toast.error(erroAmigavel(e)),
+  })
+
   const tentarNovamente = useMutation({
     mutationFn: async () => {
       const { error } = await supabase.functions.invoke('extrair-importacao', { body: { importacao_id: id } })
@@ -272,14 +323,133 @@ export function RevisaoImportacao() {
     onError: (e) => toast.error(erroAmigavel(e)),
   })
 
+  const { data: produtoDestinoInfo } = useQuery({
+    queryKey: ['produto-destino', produtoDestino],
+    enabled: Boolean(produtoDestino),
+    queryFn: async () => {
+      const { data, error } = await supabase.from('produtos').select('id, nome, categoria_id').eq('id', produtoDestino!).single()
+      if (error) throw error
+      return data as { id: string; nome: string; categoria_id: string | null }
+    },
+  })
+
+  const { data: categoriasProduto } = useCategorias('produto')
+  const [cabCategoriaId, setCabCategoriaId] = useState<string | undefined>(undefined)
+
+  const cabecalho = (imp?.cabecalho ?? null) as CabecalhoFicha | null
+  // undefined = usuário não mexeu; usa o inicial (produto de destino ou cabeçalho da IA)
+  const cabCategoriaInicial = useMemo(() => {
+    if (produtoDestino) return produtoDestinoInfo?.categoria_id ?? ''
+    if (cabecalho?.categoria_id) return cabecalho.categoria_id
+    const nome = cabecalho?.categoria?.trim().toLowerCase()
+    if (nome) return categoriasProduto?.find((c) => c.nome.trim().toLowerCase() === nome)?.id ?? ''
+    return ''
+  }, [produtoDestino, produtoDestinoInfo, cabecalho, categoriasProduto])
+  const cabCategoria = cabCategoriaId ?? cabCategoriaInicial
+
   const confirmar = useMutation({
     mutationFn: async () => {
       await salvarEdicoes()
-      const { data, error } = imp!.tipo === 'nota_fiscal'
-        ? await supabase.rpc('confirmar_importacao_nota', { p_importacao_id: id! })
-        : await supabase.rpc('confirmar_importacao_ficha', { p_importacao_id: id! })
-      if (error) throw error
-      return data as Record<string, unknown> | null
+      const vincularAoProduto = Boolean(produtoDestino) && imp!.tipo === 'ficha_produto'
+      if (!vincularAoProduto) {
+        if (imp!.tipo !== 'nota_fiscal') {
+          const cab: Record<string, Json> = { ...(cabecalho ?? {}) }
+          if (imp!.tipo === 'ficha_produto' && cabCategoriaId !== undefined) {
+            cab.categoria_id = cabCategoria || null
+            cab.categoria = null
+          }
+          // A IA às vezes extrai rendimento 0 — a RPC exige > 0, então zera p/ cair no default 1
+          if (typeof cab.rendimento !== 'number' || !(cab.rendimento > 0)) cab.rendimento = null
+          await supabase.from('importacoes').update({ cabecalho: cab }).eq('id', id!)
+        }
+        const { data, error } = imp!.tipo === 'nota_fiscal'
+          ? await supabase.rpc('confirmar_importacao_nota', { p_importacao_id: id! })
+          : await supabase.rpc('confirmar_importacao_ficha', { p_importacao_id: id! })
+        if (error) throw error
+        return { ...(data as Record<string, unknown> | null), _destino: null as string | null } as Record<string, unknown> & { _destino: string | null }
+      }
+
+      // Vincula a ficha importada a um produto já existente: cria insumos novos,
+      // converte quantidades e grava os itens direto em ficha_itens.
+      const { data: ultimas, error: errOrd } = await supabase
+        .from('ficha_itens').select('ordem').eq('produto_id', produtoDestino!)
+        .order('ordem', { ascending: false }).limit(1)
+      if (errOrd) throw errOrd
+      let ordem = ultimas?.[0]?.ordem ?? 0
+      let criados = 0
+      let inseridos = 0
+      const mapaUn = new Map<string, string>((insumos ?? []).map((i) => [i.id, i.unidade_uso]))
+
+      for (const it of itens ?? []) {
+        const e = edicoes[it.id] ?? {}
+        const acao = e.acao ?? it.acao ?? 'vincular'
+        if (acao === 'ignorar') continue
+        let insumoId: string | null = e.insumo_id !== undefined ? e.insumo_id : it.insumo_id
+        const ppId: string | null = e.pre_preparo_id !== undefined ? e.pre_preparo_id : it.pre_preparo_id
+
+        if (acao === 'criar' && !ppId) {
+          const dados = (e.dados_novo_insumo ?? it.dados_novo_insumo) as Record<string, unknown> | null
+          const unUso = (dados?.unidade_uso as string)
+            || ({ kg: 'g', g: 'g', l: 'ml', ml: 'ml' } as Record<string, string>)[(it.unidade ?? '').toLowerCase()]
+            || 'un'
+          const { data: novoIns, error: errIns } = await supabase
+            .from('insumos')
+            .insert({
+              restaurante_id: restaurante!.id,
+              nome: String(dados?.nome ?? it.descricao_original ?? 'Insumo').trim(),
+              categoria_id: (dados?.categoria_id as string) || null,
+              unidade_compra: unUso,
+              unidade_uso: unUso,
+              qtd_por_embalagem: 1,
+              preco_compra: 0,
+              fator_correcao: dados?.fator_correcao ? Number(dados.fator_correcao) : 1,
+              ativo: true,
+            })
+            .select('id, unidade_uso')
+            .single()
+          if (errIns) throw errIns
+          insumoId = novoIns.id
+          mapaUn.set(novoIns.id, novoIns.unidade_uso)
+          criados++
+        }
+
+        if (!insumoId && !ppId) continue
+
+        const un = insumoId ? mapaUn.get(insumoId) : prePreparos?.find((p) => p.id === ppId)?.unidade_rendimento
+        const qtd = e.quantidade !== undefined ? parseNumeroBR(e.quantidade) : (it.quantidade ?? 0)
+        const de = e.unidade ?? it.unidade
+        let qtdFinal = qtd
+        if (un && de) {
+          const { data: conv } = await supabase.rpc('converter_quantidade', { p_qtd: qtd, p_de: de, p_para: un })
+          if (typeof conv === 'number') qtdFinal = conv
+        }
+        ordem++
+        const { error: errItem } = await supabase.from('ficha_itens').insert({
+          restaurante_id: restaurante!.id,
+          produto_id: produtoDestino!,
+          insumo_id: insumoId ?? null,
+          pre_preparo_id: ppId ?? null,
+          quantidade: qtdFinal,
+          ordem,
+        })
+        if (errItem) throw errItem
+        inseridos++
+      }
+
+      if (cabCategoriaId !== undefined) {
+        const { error: errCat } = await supabase
+          .from('produtos')
+          .update({ categoria_id: cabCategoria || null })
+          .eq('id', produtoDestino!)
+        if (errCat) throw errCat
+      }
+
+      const { error: errImp } = await supabase
+        .from('importacoes')
+        .update({ status: 'confirmada', confirmado_em: new Date().toISOString(), resultado_id: produtoDestino })
+        .eq('id', id!)
+      if (errImp) throw errImp
+      return { itens: inseridos, insumos_criados: criados, _destino: produtoDestino } as Record<string, unknown> & { _destino: string | null }
     },
     onSuccess: (data) => {
       setEdicoes({})
@@ -289,7 +459,7 @@ export function RevisaoImportacao() {
       if (typeof data?.insumos_atualizados === 'number') partes.push(`${data.insumos_atualizados} atualizado(s)`)
       if (typeof data?.itens === 'number') partes.push(`${data.itens} item(ns) na ficha`)
       toast.success(`Importação confirmada${partes.length ? ` — ${partes.join(', ')}` : ''}`)
-      navigate('/importacoes')
+      navigate(data?._destino ? `/produtos/${data._destino}` : '/importacoes')
     },
     onError: (e) => toast.error(erroAmigavel(e)),
   })
@@ -331,10 +501,229 @@ export function RevisaoImportacao() {
     onError: (e) => toast.error(erroAmigavel(e)),
   })
 
-  function abrirCriarInsumo(item: Item) {
+  const criarPrePreparo = useMutation({
+    mutationFn: async () => {
+      if (!restaurante?.id || !novoItem) throw new Error('Dados incompletos')
+      const rid = restaurante.id
+
+      const { data, error } = await supabase
+        .from('pre_preparos')
+        .insert({
+          restaurante_id: rid,
+          nome: formPP.nome.trim(),
+          rendimento_qtd: parseNumeroBR(formPP.rendimento) || 1,
+          unidade_rendimento: formPP.unidade_rendimento,
+          ativo: true,
+        })
+        .select('id')
+        .single()
+      if (error) throw error
+
+      const linhas = ppItens.filter((l) => l.ref_id && parseNumeroBR(l.quantidade) > 0)
+      for (let idx = 0; idx < linhas.length; idx++) {
+        const l = linhas[idx]
+        const { error: errItem } = await supabase.from('pre_preparo_itens').insert({
+          restaurante_id: rid,
+          pre_preparo_id: data.id,
+          insumo_id: l.tipo === 'insumo' ? l.ref_id : null,
+          sub_pre_preparo_id: l.tipo === 'pre_preparo' ? l.ref_id : null,
+          quantidade: parseNumeroBR(l.quantidade),
+          ordem: idx + 1,
+        })
+        if (errItem) throw errItem
+      }
+      return data.id as string
+    },
+    onSuccess: (novoId) => {
+      if (novoItem) {
+        setEd(novoItem.id, {
+          pre_preparo_id: novoId,
+          insumo_id: null,
+          acao: 'vincular',
+          dados_novo_insumo: null,
+        })
+      }
+      queryClient.invalidateQueries({ queryKey: ['pre-preparos-opcoes'] })
+      queryClient.invalidateQueries({ queryKey: ['pre_preparos'] })
+      queryClient.invalidateQueries({ queryKey: ['insumos-opcoes'] })
+      queryClient.invalidateQueries({ queryKey: ['importacoes'] })
+      toast.success('Pré-preparo criado e vinculado à linha')
+      setNovoItem(null)
+    },
+    onError: (e) => toast.error(erroAmigavel(e)),
+  })
+
+  // Fase 1: cria a importação filha, espera a extração da IA e abre a
+  // revisão dos ingredientes dentro do próprio dialog (sem sair da tela).
+  const extrairFichaPP = useMutation({
+    mutationFn: async () => {
+      if (!restaurante?.id || !novoItem) throw new Error('Dados incompletos')
+      const rid = restaurante.id
+      const { data: impFilha, error: errImp } = await supabase
+        .from('importacoes')
+        .insert({ restaurante_id: rid, tipo: 'ficha_preparo', formato: 'texto', texto_original: formPP.fichaTexto })
+        .select('id')
+        .single()
+      if (errImp) throw errImp
+      const { error: errFn } = await supabase.functions.invoke('extrair-importacao', { body: { importacao_id: impFilha.id } })
+      if (errFn) {
+        await supabase.from('importacoes').update({ status: 'erro', erro_msg: errFn.message }).eq('id', impFilha.id)
+        throw errFn
+      }
+
+      let filha: Importacao | null = null
+      for (let i = 0; i < 30; i++) {
+        await new Promise((r) => setTimeout(r, 2000))
+        const { data } = await supabase.from('importacoes').select('*').eq('id', impFilha.id).single()
+        if (data?.status === 'em_revisao') { filha = data; break }
+        if (data?.status === 'erro') throw new Error(data.erro_msg ?? 'Falha ao extrair a ficha do pré-preparo')
+      }
+      if (!filha) throw new Error('Tempo esgotado aguardando a extração da ficha')
+
+      const { data: itensF, error: errItens } = await supabase
+        .from('importacao_itens').select('*').eq('importacao_id', filha.id).order('ordem')
+      if (errItens) throw errItens
+      return { filha, itensF: itensF ?? [] }
+    },
+    onSuccess: ({ filha, itensF }) => {
+      const cab = (filha.cabecalho ?? null) as CabecalhoFicha | null
+      setFormPP((f) => ({
+        ...f,
+        nome: ppNomeEditado ? f.nome : (cab?.nome?.trim() || f.nome),
+        rendimento: f.rendimento !== '1' || !cab?.rendimento ? f.rendimento : (numStr(cab.rendimento) || f.rendimento),
+        unidade_rendimento: UNIDADES_USO.includes(String(cab?.unidade_rendimento ?? '') as (typeof UNIDADES_USO)[number])
+          ? String(cab!.unidade_rendimento)
+          : f.unidade_rendimento,
+      }))
+      const norm = (s: string) => s.trim().toLowerCase()
+      setRevisaoPP({
+        filhaId: filha.id,
+        linhas: itensF
+          .filter((it) => (it.acao ?? 'vincular') !== 'ignorar')
+          .map((it) => {
+            const dados = (it.dados_novo_insumo ?? {}) as Record<string, unknown>
+            const sugestao = String(dados.nome ?? it.descricao_original ?? '')
+            const match = it.insumo_id
+              || (insumos ?? []).find((i) => norm(i.nome) === norm(sugestao))?.id
+              || '__criar__'
+            return {
+              descricao: it.descricao_original ?? sugestao,
+              sugestao,
+              quantidade: numStr(it.quantidade),
+              unidade: it.unidade ?? 'un',
+              insumoSel: match,
+            }
+          }),
+      })
+    },
+    onError: (e) => toast.error(erroAmigavel(e)),
+  })
+
+  // Fase 2: grava o pré-preparo com as linhas revisadas pelo usuário.
+  const confirmarFichaPP = useMutation({
+    mutationFn: async () => {
+      if (!restaurante?.id || !novoItem || !revisaoPP) throw new Error('Dados incompletos')
+      const rid = restaurante.id
+      const { data: pp, error: errPP } = await supabase
+        .from('pre_preparos')
+        .insert({
+          restaurante_id: rid,
+          nome: formPP.nome.trim(),
+          rendimento_qtd: parseNumeroBR(formPP.rendimento) || 1,
+          unidade_rendimento: formPP.unidade_rendimento,
+          ativo: true,
+        })
+        .select('id')
+        .single()
+      if (errPP) throw errPP
+
+      try {
+        const mapaUn = new Map<string, string>((insumos ?? []).map((i) => [i.id, i.unidade_uso]))
+        let ordem = 0
+        for (const l of revisaoPP.linhas) {
+          let insumoId = l.insumoSel === '__criar__' ? null : l.insumoSel
+          if (!insumoId) {
+            const unUso = ({ kg: 'g', g: 'g', l: 'ml', ml: 'ml' } as Record<string, string>)[l.unidade.toLowerCase()] || 'un'
+            const { data: novoIns, error: errIns } = await supabase
+              .from('insumos')
+              .insert({
+                restaurante_id: rid,
+                nome: (l.sugestao || l.descricao).trim(),
+                unidade_compra: unUso,
+                unidade_uso: unUso,
+                qtd_por_embalagem: 1,
+                preco_compra: 0,
+                fator_correcao: 1,
+                ativo: true,
+              })
+              .select('id, unidade_uso')
+              .single()
+            if (errIns) throw errIns
+            insumoId = novoIns.id
+            mapaUn.set(novoIns.id, novoIns.unidade_uso)
+          }
+
+          const un = mapaUn.get(insumoId)
+          let qtd = parseNumeroBR(l.quantidade) || 0
+          if (un && l.unidade) {
+            const { data: conv } = await supabase.rpc('converter_quantidade', { p_qtd: qtd, p_de: l.unidade, p_para: un })
+            if (typeof conv === 'number') qtd = conv
+          }
+          ordem++
+          const { error: errItem } = await supabase.from('pre_preparo_itens').insert({
+            restaurante_id: rid,
+            pre_preparo_id: pp.id,
+            insumo_id: insumoId,
+            quantidade: qtd,
+            ordem,
+          })
+          if (errItem) throw errItem
+        }
+
+        await supabase
+          .from('importacoes')
+          .update({ status: 'confirmada', confirmado_em: new Date().toISOString(), resultado_id: pp.id })
+          .eq('id', revisaoPP.filhaId)
+        return pp.id as string
+      } catch (e) {
+        await supabase.from('importacoes').update({ status: 'descartada' }).eq('id', revisaoPP.filhaId)
+        await supabase.from('pre_preparos').delete().eq('id', pp.id)
+        throw e
+      }
+    },
+    onSuccess: (novoId) => {
+      if (novoItem) {
+        setEd(novoItem.id, {
+          pre_preparo_id: novoId,
+          insumo_id: null,
+          acao: 'vincular',
+          dados_novo_insumo: null,
+        })
+      }
+      queryClient.invalidateQueries({ queryKey: ['pre-preparos-opcoes'] })
+      queryClient.invalidateQueries({ queryKey: ['pre-preparos'] })
+      queryClient.invalidateQueries({ queryKey: ['insumos-opcoes'] })
+      queryClient.invalidateQueries({ queryKey: ['importacoes'] })
+      toast.success('Pré-preparo criado e vinculado à linha')
+      setRevisaoPP(null)
+      setNovoItem(null)
+    },
+    onError: (e) => toast.error(erroAmigavel(e)),
+  })
+
+  // Descarta a importação filha se o usuário voltar/cancelar durante a revisão.
+  function cancelarRevisaoPP() {
+    if (revisaoPP) {
+      void supabase.from('importacoes').update({ status: 'descartada' }).eq('id', revisaoPP.filhaId)
+      setRevisaoPP(null)
+    }
+  }
+
+  function abrirCriar(item: Item, tipo: 'insumo' | 'pre_preparo' = 'insumo') {
     const d = (item.dados_novo_insumo ?? {}) as Record<string, unknown>
+    const nome = String(d.nome ?? item.descricao_original ?? '')
     setFormInsumo({
-      nome: String(d.nome ?? item.descricao_original ?? ''),
+      nome,
       unidade_compra: String(d.unidade_compra ?? item.unidade ?? 'un'),
       unidade_uso: UNIDADES_USO.includes(String(d.unidade_uso) as (typeof UNIDADES_USO)[number])
         ? String(d.unidade_uso)
@@ -343,13 +732,27 @@ export function RevisaoImportacao() {
       fator_correcao: numStr(typeof d.fator_correcao === 'number' ? d.fator_correcao : null) || '1',
       preco_compra: numStr(item.valor_unitario),
     })
+    setFormPP({
+      nome,
+      rendimento: '1',
+      unidade_rendimento: UNIDADES_USO.includes(item.unidade?.toLowerCase() as (typeof UNIDADES_USO)[number])
+        ? item.unidade!.toLowerCase()
+        : 'g',
+      modoTexto: false,
+      fichaTexto: '',
+    })
+    setPpItens([])
+    setRevisaoPP(null)
+    setPpNomeEditado(false)
+    setNovoTipo(tipo)
     setNovoItem(item)
   }
 
-  const cabecalho = (imp?.cabecalho ?? null) as CabecalhoFicha | null
   const st = STATUS[status] ?? STATUS.erro
   const titulo = imp
-    ? (imp.tipo === 'nota_fiscal' ? (imp.fornecedor_nome ?? 'Nota fiscal') : (cabecalho?.nome ?? TIPOS[imp.tipo] ?? 'Importação'))
+    ? (imp.tipo === 'nota_fiscal'
+      ? (imp.fornecedor_nome ?? 'Nota fiscal')
+      : (produtoDestino ? (produtoDestinoInfo?.nome ?? '…') : (cabecalho?.nome ?? TIPOS[imp.tipo] ?? 'Importação')))
     : 'Importação'
 
   if (isLoading) {
@@ -377,7 +780,7 @@ export function RevisaoImportacao() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-start gap-4">
-          <Button variante="fantasma" tamanho="sm" onClick={() => navigate('/importacoes')} className="mt-1">
+          <Button variante="fantasma" tamanho="sm" onClick={() => navigate(produtoDestino ? `/produtos/${produtoDestino}` : '/importacoes')} className="mt-1">
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-verde-950">
@@ -421,6 +824,11 @@ export function RevisaoImportacao() {
       </div>
 
       <GlassCard>
+        {produtoDestino && imp.tipo === 'ficha_produto' && (
+          <p className="mb-3 rounded-lg border border-verde-200 bg-verde-50 px-3 py-2 text-sm text-verde-800">
+            Destino: ficha do produto <strong>{produtoDestinoInfo?.nome ?? '…'}</strong> — os itens confirmados serão adicionados a ela.
+          </p>
+        )}
         <h3 className="mb-3 text-sm font-semibold text-verde-950">Dados do documento</h3>
         <div>
           {imp.tipo === 'nota_fiscal' ? (
@@ -450,11 +858,17 @@ export function RevisaoImportacao() {
             <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Nome</dt>
-                <dd className="mt-1 text-sm font-medium text-verde-950">{cabecalho?.nome ?? '—'}</dd>
+                <dd className="mt-1 text-sm font-medium text-verde-950">
+                  {produtoDestino ? (produtoDestinoInfo?.nome ?? '…') : (cabecalho?.nome ?? '—')}
+                </dd>
               </div>
               <div>
                 <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Categoria</dt>
-                <dd className="mt-1 text-sm font-medium text-verde-950">{cabecalho?.categoria ?? '—'}</dd>
+                <dd className="mt-1">
+                  {imp.tipo === 'ficha_produto'
+                    ? <SelectCategoria tipo="produto" value={cabCategoria} onChange={setCabCategoriaId} />
+                    : <span className="text-sm font-medium text-verde-950">—</span>}
+                </dd>
               </div>
               <div>
                 <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Rendimento</dt>
@@ -540,22 +954,19 @@ export function RevisaoImportacao() {
                     ))}
                   </div>
                 )}
-                <div className="overflow-x-auto">
-                  <Table>
+                <div className="overflow-x-hidden">
+                  <Table className="table-fixed [&_td]:px-2 [&_td]:py-2.5 [&_th]:px-2">
                     <TableHeader>
                       <TableRow>
-                        <TableHead className="w-10">#</TableHead>
                         <TableHead>Descrição original</TableHead>
-                        <TableHead>Código fornecedor</TableHead>
-                        <TableHead className="w-28">Qtd</TableHead>
-                        <TableHead className="w-20">Unidade</TableHead>
-                        <TableHead className="w-32">Valor unit.</TableHead>
-                        {imp.tipo === 'nota_fiscal' && <TableHead className="w-28">Qtd/embalagem</TableHead>}
-                        <TableHead>Status</TableHead>
-                        <TableHead className="min-w-44">Vínculo</TableHead>
-                        {ehFicha && <TableHead className="min-w-40">Pré-preparo</TableHead>}
-                        <TableHead className="min-w-40">Ação</TableHead>
-                        {editavel && <TableHead className="w-28 text-right">Ações</TableHead>}
+                        {!ehFicha && <TableHead className="w-[14%]">Código forn.</TableHead>}
+                        <TableHead className="w-[11%]">Qtd</TableHead>
+                        {!ehFicha && <TableHead className="w-[12%]">Valor unit.</TableHead>}
+                        {imp.tipo === 'nota_fiscal' && <TableHead className="w-[10%]">Qtd/emb.</TableHead>}
+                        <TableHead className="w-[22%]">Vínculo</TableHead>
+                        {ehFicha && <TableHead className="w-[18%]">Pré-preparo</TableHead>}
+                        <TableHead className="w-[12%]">Ação</TableHead>
+                        {editavel && <TableHead className="w-[9%] text-right">Ações</TableHead>}
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -563,44 +974,69 @@ export function RevisaoImportacao() {
                         const e = ed(item)
                         const linha = STATUS_LINHA[item.status_linha] ?? { label: item.status_linha, tom: 'padrao' as const }
                         const acaoAtual = e.acao ?? item.acao ?? 'vincular'
-                        const podeCriar = item.status_linha === 'novo' || acaoAtual === 'criar' || item.acao === 'criar'
                         return (
                           <TableRow key={item.id} className={acaoAtual === 'ignorar' ? 'opacity-50' : undefined}>
-                            <TableCell className="text-xs text-slate-400">{item.ordem + 1}</TableCell>
-                            <TableCell className="max-w-64">
-                              <div className="font-medium text-verde-950">{item.descricao_original}</div>
-                              {typeof (item.dados_novo_insumo as any)?.nome === 'string' && item.status_linha === 'novo' && (
-                                <div className="text-xs text-slate-400">sugestão: {(item.dados_novo_insumo as any).nome}</div>
+                            <TableCell>
+                              <div className="flex items-center gap-1.5">
+                                {editavel ? (
+                                  <Input
+                                    className="h-8 w-full min-w-0 py-0 text-sm"
+                                    placeholder="Nome do item…"
+                                    value={e.descricao ?? item.descricao_original}
+                                    onChange={(ev) => setEd(item.id, { descricao: ev.target.value })}
+                                  />
+                                ) : (
+                                  <span className="truncate font-medium text-verde-950">{item.descricao_original}</span>
+                                )}
+                                <Badge tom={linha.tom}>{linha.label}</Badge>
+                              </div>
+                              {typeof (item.dados_novo_insumo as any)?.nome === 'string' && item.status_linha === 'novo' && e.descricao === undefined && (
+                                <div className="truncate text-xs text-slate-400">sugestão: {(item.dados_novo_insumo as any).nome}</div>
                               )}
                             </TableCell>
-                            <TableCell className="text-sm text-slate-500">{item.codigo_fornecedor ?? '—'}</TableCell>
+                            {!ehFicha && <TableCell className="truncate text-sm text-slate-500">{item.codigo_fornecedor ?? '—'}</TableCell>}
                             <TableCell>
-                              {editavel ? (
-                                <Input
-                                  className="h-8 w-24 text-sm"
-                                  inputMode="decimal"
-                                  value={e.quantidade ?? numStr(item.quantidade)}
-                                  onChange={(ev) => setEd(item.id, { quantidade: ev.target.value })}
-                                />
-                              ) : numero(item.quantidade)}
+                              <div className="flex items-center gap-1">
+                                {editavel ? (
+                                  <Input
+                                    className="h-8 w-full min-w-0 max-w-20 py-0 text-sm"
+                                    inputMode="decimal"
+                                    value={e.quantidade ?? numStr(item.quantidade)}
+                                    onChange={(ev) => setEd(item.id, { quantidade: ev.target.value })}
+                                  />
+                                ) : numero(item.quantidade)}
+                                {editavel && item.unidade == null ? (
+                                  <Select
+                                    className="h-8 w-16 min-w-0 py-0 text-xs"
+                                    value={e.unidade ?? ''}
+                                    onChange={(ev) => setEd(item.id, { unidade: ev.target.value })}
+                                  >
+                                    <option value="">—</option>
+                                    {['un', 'g', 'kg', 'ml', 'l', 'cx', 'pct', 'fardo'].map((u) => <option key={u} value={u}>{u}</option>)}
+                                  </Select>
+                                ) : (
+                                  <span className="whitespace-nowrap text-xs text-slate-500">{item.unidade ?? ''}</span>
+                                )}
+                              </div>
                             </TableCell>
-                            <TableCell className="text-sm">{item.unidade ?? '—'}</TableCell>
-                            <TableCell>
-                              {editavel ? (
-                                <Input
-                                  className="h-8 w-28 text-sm"
-                                  inputMode="decimal"
-                                  placeholder="0,00"
-                                  value={e.valor_unitario ?? numStr(item.valor_unitario)}
-                                  onChange={(ev) => setEd(item.id, { valor_unitario: ev.target.value })}
-                                />
-                              ) : moeda(item.valor_unitario)}
-                            </TableCell>
+                            {!ehFicha && (
+                              <TableCell>
+                                {editavel ? (
+                                  <Input
+                                    className="h-8 w-full min-w-0 max-w-24 py-0 text-sm"
+                                    inputMode="decimal"
+                                    placeholder="0,00"
+                                    value={e.valor_unitario ?? numStr(item.valor_unitario)}
+                                    onChange={(ev) => setEd(item.id, { valor_unitario: ev.target.value })}
+                                  />
+                                ) : moeda(item.valor_unitario)}
+                              </TableCell>
+                            )}
                             {imp.tipo === 'nota_fiscal' && (
                               <TableCell>
                                 {editavel ? (
                                   <Input
-                                    className="h-8 w-24 text-sm"
+                                    className="h-8 w-full min-w-0 max-w-20 py-0 text-sm"
                                     inputMode="decimal"
                                     value={e.qtd_por_embalagem ?? numStr(item.qtd_por_embalagem)}
                                     onChange={(ev) => setEd(item.id, { qtd_por_embalagem: ev.target.value })}
@@ -609,12 +1045,9 @@ export function RevisaoImportacao() {
                               </TableCell>
                             )}
                             <TableCell>
-                              <Badge tom={linha.tom}>{linha.label}</Badge>
-                            </TableCell>
-                            <TableCell>
                               {editavel ? (
                                 <Select
-                                  className="h-8 text-sm"
+                                  className="h-8 w-full min-w-0 py-0 text-sm"
                                   value={e.insumo_id !== undefined ? (e.insumo_id ?? '') : (item.insumo_id ?? '')}
                                   disabled={acaoAtual === 'ignorar'}
                                   onChange={(ev) =>
@@ -639,20 +1072,25 @@ export function RevisaoImportacao() {
                               <TableCell>
                                 {editavel ? (
                                   <Select
-                                    className="h-8 text-sm"
+                                    className="h-8 w-full min-w-0 py-0 text-sm"
                                     value={e.pre_preparo_id !== undefined ? (e.pre_preparo_id ?? '') : (item.pre_preparo_id ?? '')}
                                     disabled={acaoAtual === 'ignorar'}
-                                    onChange={(ev) =>
+                                    onChange={(ev) => {
+                                      if (ev.target.value === '__novo__') {
+                                        abrirCriar(item, 'pre_preparo')
+                                        return
+                                      }
                                       setEd(item.id, {
                                         pre_preparo_id: ev.target.value,
                                         ...(ev.target.value ? { insumo_id: null } : {}),
                                       })
-                                    }
+                                    }}
                                   >
                                     <option value="">— Nenhum —</option>
                                     {prePreparos?.map((p) => (
                                       <option key={p.id} value={p.id}>{p.nome}</option>
                                     ))}
+                                    <option value="__novo__">+ Novo pré-preparo…</option>
                                   </Select>
                                 ) : (
                                   <span className="text-sm">
@@ -664,7 +1102,7 @@ export function RevisaoImportacao() {
                             <TableCell>
                               {editavel ? (
                                 <Select
-                                  className="h-8 text-sm"
+                                  className="h-8 w-full min-w-0 py-0 text-sm"
                                   value={acaoAtual}
                                   onChange={(ev) => setEd(item.id, { acao: ev.target.value })}
                                 >
@@ -678,11 +1116,18 @@ export function RevisaoImportacao() {
                             </TableCell>
                             {editavel && (
                               <TableCell className="text-right">
-                                {podeCriar && acaoAtual !== 'ignorar' && (
-                                  <Button variante="fantasma" tamanho="sm" onClick={() => abrirCriarInsumo(item)} title="Criar insumo rápido">
-                                    <Plus className="h-4 w-4" /> Novo
+                                <div className="flex items-center justify-end">
+                                  <Button
+                                    variante="fantasma"
+                                    tamanho="sm"
+                                    className="!h-7 !w-7 !p-0"
+                                    onClick={() => excluirItem.mutate(item.id)}
+                                    disabled={excluirItem.isPending}
+                                    title="Excluir linha"
+                                  >
+                                    <Trash2 className="h-4 w-4 text-red-600" />
                                   </Button>
-                                )}
+                                </div>
                               </TableCell>
                             )}
                           </TableRow>
@@ -690,6 +1135,18 @@ export function RevisaoImportacao() {
                       })}
                     </TableBody>
                   </Table>
+                  {editavel && (
+                    <div className="mt-3">
+                      <Button
+                        variante="contorno"
+                        tamanho="sm"
+                        onClick={() => adicionarItem.mutate()}
+                        disabled={adicionarItem.isPending}
+                      >
+                        <Plus className="h-4 w-4" /> Adicionar insumo
+                      </Button>
+                    </div>
+                  )}
                 </div>
               </>
             ) : (
@@ -703,44 +1160,246 @@ export function RevisaoImportacao() {
         </GlassCard>
       )}
 
-      <Dialog open={Boolean(novoItem)} onOpenChange={(open) => { if (!open) setNovoItem(null) }}>
+      <Dialog open={Boolean(novoItem)} onOpenChange={(open) => { if (!open) { cancelarRevisaoPP(); setNovoItem(null) } }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Criar insumo rápido</DialogTitle>
+            <DialogTitle>Cadastrar novo</DialogTitle>
           </DialogHeader>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="col-span-2 space-y-1.5">
-              <Label htmlFor="ins-nome">Nome</Label>
-              <Input id="ins-nome" value={formInsumo.nome} onChange={(e) => setFormInsumo({ ...formInsumo, nome: e.target.value })} />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="ins-unidade-compra">Unidade de compra</Label>
-              <Input id="ins-unidade-compra" value={formInsumo.unidade_compra} onChange={(e) => setFormInsumo({ ...formInsumo, unidade_compra: e.target.value })} placeholder="cx, saco, kg…" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="ins-preco">Preço de compra (R$)</Label>
-              <Input id="ins-preco" inputMode="decimal" value={formInsumo.preco_compra} onChange={(e) => setFormInsumo({ ...formInsumo, preco_compra: e.target.value })} placeholder="0,00" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="ins-unidade-uso">Unidade de uso</Label>
-              <Select id="ins-unidade-uso" value={formInsumo.unidade_uso} onChange={(e) => setFormInsumo({ ...formInsumo, unidade_uso: e.target.value })}>
-                {UNIDADES_USO.map((u) => <option key={u} value={u}>{u}</option>)}
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="ins-qtd">Qtd. por embalagem ({formInsumo.unidade_uso})</Label>
-              <Input id="ins-qtd" inputMode="decimal" value={formInsumo.qtd_por_embalagem} onChange={(e) => setFormInsumo({ ...formInsumo, qtd_por_embalagem: e.target.value })} />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="ins-fc">Fator de correção</Label>
-              <Input id="ins-fc" inputMode="decimal" value={formInsumo.fator_correcao} onChange={(e) => setFormInsumo({ ...formInsumo, fator_correcao: e.target.value })} />
-            </div>
+          <div className="flex gap-2">
+            {([['insumo', 'Insumo'], ['pre_preparo', 'Pré-preparo']] as const).map(([v, l]) => (
+              <Button
+                key={v}
+                variante={novoTipo === v ? 'primario' : 'contorno'}
+                tamanho="sm"
+                onClick={() => setNovoTipo(v)}
+              >
+                {l}
+              </Button>
+            ))}
           </div>
+          {novoTipo === 'insumo' ? (
+            <div className="grid grid-cols-2 gap-4">
+              <div className="col-span-2 space-y-1.5">
+                <Label htmlFor="ins-nome">Nome</Label>
+                <Input id="ins-nome" value={formInsumo.nome} onChange={(e) => setFormInsumo({ ...formInsumo, nome: e.target.value })} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="ins-unidade-compra">Unidade de compra</Label>
+                <Input id="ins-unidade-compra" value={formInsumo.unidade_compra} onChange={(e) => setFormInsumo({ ...formInsumo, unidade_compra: e.target.value })} placeholder="cx, saco, kg…" />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="ins-preco">Preço de compra (R$)</Label>
+                <Input id="ins-preco" inputMode="decimal" value={formInsumo.preco_compra} onChange={(e) => setFormInsumo({ ...formInsumo, preco_compra: e.target.value })} placeholder="0,00" />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="ins-unidade-uso">Unidade de uso</Label>
+                <Select id="ins-unidade-uso" value={formInsumo.unidade_uso} onChange={(e) => setFormInsumo({ ...formInsumo, unidade_uso: e.target.value })}>
+                  {UNIDADES_USO.map((u) => <option key={u} value={u}>{u}</option>)}
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="ins-qtd">Qtd. por embalagem ({formInsumo.unidade_uso})</Label>
+                <Input id="ins-qtd" inputMode="decimal" value={formInsumo.qtd_por_embalagem} onChange={(e) => setFormInsumo({ ...formInsumo, qtd_por_embalagem: e.target.value })} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="ins-fc">Fator de correção</Label>
+                <Input id="ins-fc" inputMode="decimal" value={formInsumo.fator_correcao} onChange={(e) => setFormInsumo({ ...formInsumo, fator_correcao: e.target.value })} />
+              </div>
+            </div>
+          ) : revisaoPP ? (
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="col-span-2 space-y-1.5">
+                  <Label htmlFor="pp-nome">Nome</Label>
+                  <Input id="pp-nome" value={formPP.nome} onChange={(e) => { setPpNomeEditado(true); setFormPP({ ...formPP, nome: e.target.value }) }} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="pp-rendimento">Rendimento</Label>
+                  <Input id="pp-rendimento" inputMode="decimal" value={formPP.rendimento} onChange={(e) => setFormPP({ ...formPP, rendimento: e.target.value })} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="pp-unidade">Unidade de rendimento</Label>
+                  <Select id="pp-unidade" value={formPP.unidade_rendimento} onChange={(e) => setFormPP({ ...formPP, unidade_rendimento: e.target.value })}>
+                    {UNIDADES_USO.map((u) => <option key={u} value={u}>{u}</option>)}
+                  </Select>
+                </div>
+              </div>
+              <Label>Itens extraídos da ficha — revise antes de confirmar</Label>
+              <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+                {revisaoPP.linhas.map((l, idx) => (
+                  <div key={idx} className="flex items-center gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-medium text-verde-950">{l.sugestao}</div>
+                      <div className="truncate text-xs text-slate-400">{l.descricao}</div>
+                    </div>
+                    <Select
+                      className="h-8 w-36 min-w-0 py-0 text-sm"
+                      value={l.insumoSel}
+                      onChange={(e) => setRevisaoPP({
+                        ...revisaoPP,
+                        linhas: revisaoPP.linhas.map((r, i) => i === idx ? { ...r, insumoSel: e.target.value } : r),
+                      })}
+                    >
+                      <option value="__criar__">+ Criar insumo</option>
+                      {(insumos ?? []).map((i) => <option key={i.id} value={i.id}>{i.nome}</option>)}
+                    </Select>
+                    <Input
+                      className="h-8 w-20 py-0 text-sm"
+                      inputMode="decimal"
+                      value={l.quantidade}
+                      onChange={(e) => setRevisaoPP({
+                        ...revisaoPP,
+                        linhas: revisaoPP.linhas.map((r, i) => i === idx ? { ...r, quantidade: e.target.value } : r),
+                      })}
+                    />
+                    <span className="w-6 shrink-0 text-xs text-slate-500">{l.unidade}</span>
+                    <Button
+                      variante="fantasma"
+                      tamanho="sm"
+                      className="!h-7 !w-7 !p-0"
+                      onClick={() => setRevisaoPP({ ...revisaoPP, linhas: revisaoPP.linhas.filter((_, i) => i !== idx) })}
+                      title="Remover linha"
+                    >
+                      <Trash2 className="h-4 w-4 text-red-600" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="text-xs text-verde-700 underline"
+                onClick={cancelarRevisaoPP}
+              >
+                Voltar e editar o texto
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-4">
+              <div className="col-span-2 space-y-1.5">
+                <Label htmlFor="pp-nome">Nome</Label>
+                <Input id="pp-nome" value={formPP.nome} onChange={(e) => { setPpNomeEditado(true); setFormPP({ ...formPP, nome: e.target.value }) }} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="pp-rendimento">Rendimento</Label>
+                <Input id="pp-rendimento" inputMode="decimal" value={formPP.rendimento} onChange={(e) => setFormPP({ ...formPP, rendimento: e.target.value })} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="pp-unidade">Unidade de rendimento</Label>
+                <Select id="pp-unidade" value={formPP.unidade_rendimento} onChange={(e) => setFormPP({ ...formPP, unidade_rendimento: e.target.value })}>
+                  {UNIDADES_USO.map((u) => <option key={u} value={u}>{u}</option>)}
+                </Select>
+              </div>
+              {!formPP.modoTexto && (
+                <div className="col-span-2 space-y-2">
+                  <Label>Ingredientes (opcional)</Label>
+                  {ppItens.map((l, idx) => {
+                    const opcoes = l.tipo === 'insumo' ? (insumos ?? []) : (prePreparos ?? [])
+                    const unidade = l.tipo === 'insumo'
+                      ? (insumos ?? []).find((i) => i.id === l.ref_id)?.unidade_uso
+                      : (prePreparos ?? []).find((p) => p.id === l.ref_id)?.unidade_rendimento
+                    return (
+                      <div key={idx} className="flex items-center gap-2">
+                        <Select
+                          className="h-9 w-28 py-0"
+                          value={l.tipo}
+                          onChange={(e) => setPpItens(ppItens.map((r, i) => i === idx ? { ...r, tipo: e.target.value as 'insumo' | 'pre_preparo', ref_id: '' } : r))}
+                        >
+                          <option value="insumo">Insumo</option>
+                          <option value="pre_preparo">Pré-preparo</option>
+                        </Select>
+                        <Select
+                          className="h-9 min-w-0 flex-1 py-0"
+                          value={l.ref_id}
+                          onChange={(e) => setPpItens(ppItens.map((r, i) => i === idx ? { ...r, ref_id: e.target.value } : r))}
+                        >
+                          <option value="">Selecione…</option>
+                          {opcoes.map((o) => <option key={o.id} value={o.id}>{o.nome}</option>)}
+                        </Select>
+                        <Input
+                          className="h-9 w-20 py-0 text-sm"
+                          inputMode="decimal"
+                          placeholder="Qtd."
+                          value={l.quantidade}
+                          onChange={(e) => setPpItens(ppItens.map((r, i) => i === idx ? { ...r, quantidade: e.target.value } : r))}
+                        />
+                        <span className="w-6 text-sm text-slate-500">{unidade ?? ''}</span>
+                        <Button
+                          variante="fantasma"
+                          tamanho="sm"
+                          onClick={() => setPpItens(ppItens.filter((_, i) => i !== idx))}
+                          title="Remover ingrediente"
+                        >
+                          <Trash2 className="h-4 w-4 text-red-600" />
+                        </Button>
+                      </div>
+                    )
+                  })}
+                  <Button
+                    variante="contorno"
+                    tamanho="sm"
+                    onClick={() => setPpItens([...ppItens, { tipo: 'insumo', ref_id: '', quantidade: '' }])}
+                  >
+                    <Plus className="h-4 w-4" /> Adicionar ingrediente
+                  </Button>
+                </div>
+              )}
+              <div className="col-span-2 space-y-1.5">
+                <label className="flex items-center gap-2 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={formPP.modoTexto}
+                    onChange={(e) => setFormPP({ ...formPP, modoTexto: e.target.checked })}
+                    className="h-4 w-4 rounded border-slate-300 accent-verde-700"
+                  />
+                  Colar a ficha do pré-preparo em texto (a IA monta os ingredientes)
+                </label>
+                {formPP.modoTexto && (
+                  <Textarea
+                    value={formPP.fichaTexto}
+                    onChange={(e) => setFormPP({ ...formPP, fichaTexto: e.target.value })}
+                    placeholder="Ex.: Molho da casa&#10;Maionese — 200 g&#10;Ketchup — 50 g&#10;Mostarda — 20 g"
+                    rows={6}
+                  />
+                )}
+              </div>
+            </div>
+          )}
           <DialogFooter>
-            <Button variante="fantasma" onClick={() => setNovoItem(null)}>Cancelar</Button>
-            <Button variante="primario" onClick={() => criarInsumo.mutate()} disabled={criarInsumo.isPending || !formInsumo.nome.trim()}>
-              {criarInsumo.isPending ? 'Criando…' : 'Criar e vincular'}
+            <Button
+              variante="fantasma"
+              onClick={() => { cancelarRevisaoPP(); setNovoItem(null) }}
+            >
+              Cancelar
             </Button>
+            {novoTipo === 'insumo' ? (
+              <Button variante="primario" onClick={() => criarInsumo.mutate()} disabled={criarInsumo.isPending || !formInsumo.nome.trim()}>
+                {criarInsumo.isPending ? 'Criando…' : 'Criar e vincular'}
+              </Button>
+            ) : revisaoPP ? (
+              <Button
+                variante="primario"
+                onClick={() => confirmarFichaPP.mutate()}
+                disabled={confirmarFichaPP.isPending || !formPP.nome.trim() || revisaoPP.linhas.length === 0}
+              >
+                {confirmarFichaPP.isPending ? 'Criando…' : `Confirmar e vincular (${revisaoPP.linhas.length} itens)`}
+              </Button>
+            ) : formPP.modoTexto ? (
+              <Button
+                variante="primario"
+                onClick={() => extrairFichaPP.mutate()}
+                disabled={extrairFichaPP.isPending || !formPP.fichaTexto.trim()}
+              >
+                {extrairFichaPP.isPending ? 'Extraindo ficha…' : 'Analisar ficha'}
+              </Button>
+            ) : (
+              <Button
+                variante="primario"
+                onClick={() => criarPrePreparo.mutate()}
+                disabled={criarPrePreparo.isPending || !formPP.nome.trim()}
+              >
+                {criarPrePreparo.isPending ? 'Criando…' : 'Criar e vincular'}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

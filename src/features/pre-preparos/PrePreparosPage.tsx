@@ -48,7 +48,7 @@ function PrePreparosLista() {
     enabled: Boolean(restaurante?.id),
     queryFn: async (): Promise<CustoView[]> => {
       const { data, error } = await supabase
-        .from('vw_pre_paros_custo' as never)
+        .from('vw_pre_preparos_custo' as never)
         .select('*')
         .eq('restaurante_id', restaurante!.id)
         .order('nome') as unknown as { data: CustoView[]; error: any }
@@ -183,7 +183,7 @@ function PrePreparoDetalhe({ id }: { id: string }) {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('pre_preparo_itens')
-        .select('*, insumo:insumos(nome, custo_unitario, unidade_uso), sub:pre_preparos(nome, unidade_rendimento)')
+        .select('*, insumo:insumos(nome, custo_unitario, unidade_uso), sub:pre_preparos!sub_pre_preparo_id(nome, unidade_rendimento)')
         .eq('pre_preparo_id', id)
         .order('ordem')
       if (error) throw error
@@ -226,7 +226,7 @@ function PrePreparoDetalhe({ id }: { id: string }) {
   const { data: custo } = useQuery({
     queryKey: ['pre-preparo-custo', id],
     queryFn: async (): Promise<CustoView | null> => {
-      const { data } = await supabase.from('vw_pre_paros_custo' as never).select('*').eq('pre_preparo_id', id).maybeSingle() as unknown as { data: CustoView | null }
+      const { data } = await supabase.from('vw_pre_preparos_custo' as never).select('*').eq('pre_preparo_id', id).maybeSingle() as unknown as { data: CustoView | null }
       return data
     },
     refetchInterval: 5000,
