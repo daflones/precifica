@@ -15,7 +15,7 @@ import { GlassCard, GlassPanel, KpiCard, DeltaArrow, AnimatedButton } from '@/co
 import { EVENTO_ABRIR_ASSISTENTE } from '@/components/ai/AiChatPanel'
 import { Badge } from '@/components/ui/badge'
 import { toast } from 'sonner'
-import { moeda, percentual, tempoRelativo } from '@/lib/formatadores'
+import { moeda, percentual, tempoRelativo, statusProdutoLabel } from '@/lib/formatadores'
 import { curvaABC } from '@/lib/calculos'
 
 type Kpis = {
@@ -33,6 +33,7 @@ type ProdutoView = {
   produto_id: string | null; nome: string | null
   custo_porcao: number | null; preco_praticado: number | null
   lucro_liquido_pct: number | null; margem_contribuicao_pct: number | null
+  desconto_max_seguro_pct: number | null; desconto_min_pct: number | null
   status: string | null; categoria_id: string | null
 }
 
@@ -80,6 +81,20 @@ export function DashboardPage() {
     queryFn: async () => {
       const { data } = await supabase.from('vw_dashboard_kpis').select('*').eq('restaurante_id', rid!).single()
       return data as Kpis
+    },
+  })
+
+  const { data: cenarioPrincipal } = useQuery({
+    queryKey: ['cenario-resumo-principal', rid],
+    enabled: Boolean(rid),
+    queryFn: async () => {
+      const { data } = await supabase
+        .from('vw_cenarios_resumo' as never)
+        .select('nome, receita, margem_contribuicao, despesas_fixas, ponto_equilibrio, mc_ponderada, margem_seguranca_pct, receita_meta_lucro, receita_meta_min, lucro_estimado')
+        .eq('restaurante_id', rid!)
+        .eq('principal', true)
+        .maybeSingle() as unknown as { data: any }
+      return data
     },
   })
 
@@ -186,7 +201,7 @@ export function DashboardPage() {
 
   const comPreco = (produtos ?? []).filter((p) => (p.preco_praticado ?? 0) > 0)
   const risco = comPreco
-    .filter((p) => p.status === 'abaixo_meta' || p.status === 'sem_preco')
+    .filter((p) => p.status === 'abaixo_meta' || p.status === 'abaixo_minimo' || p.status === 'sem_preco' || p.status === 'dados_incompletos')
     .sort((a, b) => (a.lucro_liquido_pct ?? -999) - (b.lucro_liquido_pct ?? -999))
     .slice(0, 6)
   const maioresMargens = comPreco
@@ -194,8 +209,8 @@ export function DashboardPage() {
     .sort((a, b) => (b.lucro_liquido_pct ?? 0) - (a.lucro_liquido_pct ?? 0))
     .slice(0, 5)
   const promocoes = comPreco
-    .filter((p) => (p.margem_contribuicao_pct ?? 0) >= 60 && p.status === 'ok')
-    .sort((a, b) => (b.margem_contribuicao_pct ?? 0) - (a.margem_contribuicao_pct ?? 0))
+    .filter((p) => p.status === 'ok' && (p.desconto_max_seguro_pct ?? 0) > 0)
+    .sort((a, b) => (b.desconto_max_seguro_pct ?? 0) - (a.desconto_max_seguro_pct ?? 0))
     .slice(0, 5)
 
   const curva = curvaABC(
@@ -304,6 +319,23 @@ export function DashboardPage() {
             <p className="mt-1 text-xl font-bold text-ambar-600 tnum">{indices?.markup_base ? `${Number(indices.markup_base).toFixed(2)}×` : '—'}</p>
             <p className="text-[11px] text-slate-500">meta {percentual(indices?.meta_lucro_pct)}</p>
           </button>
+          {cenarioPrincipal && (
+            <button onClick={() => navigate('/projecao')} className="col-span-3 rounded-2xl border-t border-slate-200/50 px-3 pt-2 text-left transition-colors hover:bg-white/50">
+              <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                Ponto de equilíbrio — cenário "{cenarioPrincipal.nome}"
+              </p>
+              <p className="mt-0.5 text-sm font-semibold text-verde-950 tnum">
+                {cenarioPrincipal.ponto_equilibrio != null ? moeda(cenarioPrincipal.ponto_equilibrio) : 'inviável'}
+                <span className="ml-2 text-[11px] font-normal text-slate-500">
+                  margem de segurança {cenarioPrincipal.margem_seguranca_pct != null ? percentual(cenarioPrincipal.margem_seguranca_pct) : '—'}
+                  {' · '}p/ meta 20%: {cenarioPrincipal.receita_meta_lucro != null ? moeda(cenarioPrincipal.receita_meta_lucro) : 'inviável c/ este mix'}
+                </span>
+              </p>
+              <p className="text-[10px] text-slate-400">
+                fixas {moeda(cenarioPrincipal.despesas_fixas)} ÷ MC ponderada {cenarioPrincipal.mc_ponderada != null ? percentual(cenarioPrincipal.mc_ponderada * 100) : '—'} · receita {moeda(cenarioPrincipal.receita)} — estimativa do mix, não contábil
+              </p>
+            </button>
+          )}
         </GlassCard>
 
         <GlassPanel variante="dark" className="lg:col-span-2">
@@ -388,7 +420,7 @@ export function DashboardPage() {
                           <p className="text-sm font-medium text-verde-950">{p.nome}</p>
                           <p className="text-xs text-slate-500">{p.preco_praticado ? `Praticado ${moeda(p.preco_praticado)} · ` : ''}Custo {moeda(p.custo_porcao)}</p>
                         </div>
-                        <Badge tom={p.status === 'abaixo_meta' ? 'vermelho' : 'ambar'}>{p.status === 'abaixo_meta' ? 'Abaixo da meta' : 'Sem preço'}</Badge>
+                        <Badge tom={p.status === 'abaixo_minimo' ? 'vermelho' : 'ambar'}>{statusProdutoLabel(p.status).label}</Badge>
                       </button>
                     ))}
                   </div>
@@ -431,14 +463,14 @@ export function DashboardPage() {
                         <button key={p.produto_id} className="-mx-2 flex w-full items-center justify-between rounded-xl px-2 py-2.5 text-left transition-colors hover:bg-white/60" onClick={() => navigate(`/produtos/${p.produto_id}`)}>
                           <div>
                             <p className="text-sm font-medium text-verde-950">{p.nome}</p>
-                            <p className="text-xs text-slate-500">Margem contrib. {percentual(p.margem_contribuicao_pct)}</p>
+                            <p className="text-xs text-slate-500">Desconto c/ meta {percentual(p.desconto_max_seguro_pct)} · c/ mínimo {percentual(p.desconto_min_pct)}</p>
                           </div>
                           <Badge tom="ambar">{p.preco_praticado ? moeda(p.preco_praticado) : '—'}</Badge>
                         </button>
                       ))}
                     </div>
                   ) : (
-                    <p className="py-6 text-center text-sm text-slate-500">Nenhum produto com margem suficiente para promoção.</p>
+                    <p className="py-6 text-center text-sm text-slate-500">Nenhum produto saudável com espaço de desconto preservando a meta.</p>
                   )}
                 </GlassCard>
               </motion.div>

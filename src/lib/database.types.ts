@@ -374,41 +374,70 @@ export type Database = {
         Row: {
           ativo: boolean
           atualizado_em: string
-          categoria: string | null
+          canal_id: string | null
+          categoria_id: string | null
           criado_em: string
+          forma: string
           id: string
           nome: string
           percentual: number | null
+          produto_id: string | null
           restaurante_id: string
           tipo: string
           valor: number | null
+          valor_pedido: number | null
+          valor_unidade: number | null
         }
         ComputedFields: never
         Insert: {
           ativo?: boolean
           atualizado_em?: string
-          categoria?: string | null
+          canal_id?: string | null
+          categoria_id?: string | null
           criado_em?: string
+          forma?: string
           id?: string
           nome: string
           percentual?: number | null
+          produto_id?: string | null
           restaurante_id: string
           tipo: string
           valor?: number | null
+          valor_pedido?: number | null
+          valor_unidade?: number | null
         }
         Update: {
           ativo?: boolean
           atualizado_em?: string
-          categoria?: string | null
+          canal_id?: string | null
+          categoria_id?: string | null
           criado_em?: string
+          forma?: string
           id?: string
           nome?: string
           percentual?: number | null
+          produto_id?: string | null
           restaurante_id?: string
           tipo?: string
           valor?: number | null
+          valor_pedido?: number | null
+          valor_unidade?: number | null
         }
         Relationships: [
+          {
+            foreignKeyName: "despesas_canal_id_fkey"
+            columns: ["canal_id"]
+            isOneToOne: false
+            referencedRelation: "canais_venda"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "despesas_categoria_id_fkey"
+            columns: ["categoria_id"]
+            isOneToOne: false
+            referencedRelation: "categorias"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "despesas_restaurante_id_fkey"
             columns: ["restaurante_id"]
@@ -434,6 +463,7 @@ export type Database = {
       }
       ficha_itens: {
         Row: {
+          canal_id: string | null
           id: string
           insumo_id: string | null
           ordem: number
@@ -444,6 +474,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          canal_id?: string | null
           id?: string
           insumo_id?: string | null
           ordem?: number
@@ -453,6 +484,7 @@ export type Database = {
           restaurante_id: string
         }
         Update: {
+          canal_id?: string | null
           id?: string
           insumo_id?: string | null
           ordem?: number
@@ -688,6 +720,8 @@ export type Database = {
           quantidade: number | null
           restaurante_id: string
           status_linha: string
+          tipo_item: string
+          outros_canais: string[] | null
           unidade: string | null
           valor_total: number | null
           valor_unitario: number | null
@@ -709,6 +743,8 @@ export type Database = {
           quantidade?: number | null
           restaurante_id: string
           status_linha?: string
+          tipo_item?: string
+          outros_canais?: string[] | null
           unidade?: string | null
           valor_total?: number | null
           valor_unitario?: number | null
@@ -729,6 +765,8 @@ export type Database = {
           quantidade?: number | null
           restaurante_id?: string
           status_linha?: string
+          tipo_item?: string
+          outros_canais?: string[] | null
           unidade?: string | null
           valor_total?: number | null
           valor_unitario?: number | null
@@ -822,6 +860,7 @@ export type Database = {
           status: string
           texto_original: string | null
           tipo: string
+          tipo_produto: string | null
           valor_total: number | null
         }
         ComputedFields: never
@@ -847,6 +886,7 @@ export type Database = {
           status?: string
           texto_original?: string | null
           tipo: string
+          tipo_produto?: string | null
           valor_total?: number | null
         }
         Update: {
@@ -871,6 +911,7 @@ export type Database = {
           status?: string
           texto_original?: string | null
           tipo?: string
+          tipo_produto?: string | null
           valor_total?: number | null
         }
         Relationships: [
@@ -1063,6 +1104,7 @@ export type Database = {
           preco_compra: number
           qtd_por_embalagem: number
           restaurante_id: string
+          sem_custo: boolean
           unidade_compra: string
           unidade_uso: string
         }
@@ -1081,6 +1123,7 @@ export type Database = {
           preco_compra?: number
           qtd_por_embalagem?: number
           restaurante_id: string
+          sem_custo?: boolean
           unidade_compra?: string
           unidade_uso?: string
         }
@@ -1098,6 +1141,7 @@ export type Database = {
           preco_compra?: number
           qtd_por_embalagem?: number
           restaurante_id?: string
+          sem_custo?: boolean
           unidade_compra?: string
           unidade_uso?: string
         }
@@ -1225,6 +1269,45 @@ export type Database = {
           },
           {
             foreignKeyName: "mensagem_ia_restaurante_id_fkey"
+            columns: ["restaurante_id"]
+            isOneToOne: false
+            referencedRelation: "restaurantes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      metas_historico: {
+        Row: {
+          alterado_em: string
+          campo: string
+          id: string
+          origem: string
+          restaurante_id: string
+          valor_anterior: number | null
+          valor_novo: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          alterado_em?: string
+          campo: string
+          id?: string
+          origem?: string
+          restaurante_id: string
+          valor_anterior?: number | null
+          valor_novo?: number | null
+        }
+        Update: {
+          alterado_em?: string
+          campo?: string
+          id?: string
+          origem?: string
+          restaurante_id?: string
+          valor_anterior?: number | null
+          valor_novo?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "metas_historico_restaurante_id_fkey"
             columns: ["restaurante_id"]
             isOneToOne: false
             referencedRelation: "restaurantes"
@@ -1393,12 +1476,165 @@ export type Database = {
           },
         ]
       }
+      produto_canal_precos: {
+        Row: {
+          atualizado_em: string
+          canal_id: string
+          criado_em: string
+          id: string
+          preco: number | null
+          produto_id: string
+          restaurante_id: string
+          vende: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          atualizado_em?: string
+          canal_id: string
+          criado_em?: string
+          id?: string
+          preco?: number | null
+          produto_id: string
+          restaurante_id: string
+          vende?: boolean
+        }
+        Update: {
+          atualizado_em?: string
+          canal_id?: string
+          criado_em?: string
+          id?: string
+          preco?: number | null
+          produto_id?: string
+          restaurante_id?: string
+          vende?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "produto_canal_precos_canal_id_fkey"
+            columns: ["canal_id"]
+            isOneToOne: false
+            referencedRelation: "canais_venda"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "produto_canal_precos_produto_id_fkey"
+            columns: ["produto_id"]
+            isOneToOne: false
+            referencedRelation: "produtos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "produto_canal_precos_restaurante_id_fkey"
+            columns: ["restaurante_id"]
+            isOneToOne: false
+            referencedRelation: "restaurantes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      produto_outros_custos: {
+        Row: {
+          atualizado_em: string
+          categoria: string
+          criado_em: string
+          id: string
+          insumo_id: string | null
+          nome: string
+          ativo: boolean
+          produto_id: string
+          quantidade: number | null
+          restaurante_id: string
+          valor_unitario: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          atualizado_em?: string
+          categoria?: string
+          criado_em?: string
+          id?: string
+          insumo_id?: string | null
+          nome: string
+          ativo?: boolean
+          produto_id: string
+          quantidade?: number | null
+          restaurante_id: string
+          valor_unitario?: number | null
+        }
+        Update: {
+          atualizado_em?: string
+          categoria?: string
+          criado_em?: string
+          id?: string
+          insumo_id?: string | null
+          nome?: string
+          ativo?: boolean
+          produto_id?: string
+          quantidade?: number | null
+          restaurante_id?: string
+          valor_unitario?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "produto_outros_custos_insumo_id_fkey"
+            columns: ["insumo_id"]
+            isOneToOne: false
+            referencedRelation: "insumos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "produto_outros_custos_produto_id_fkey"
+            columns: ["produto_id"]
+            isOneToOne: false
+            referencedRelation: "produtos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "produto_outros_custos_restaurante_id_fkey"
+            columns: ["restaurante_id"]
+            isOneToOne: false
+            referencedRelation: "restaurantes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      produto_outros_custos_canais: {
+        Row: {
+          canal_id: string
+          outro_custo_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          canal_id: string
+          outro_custo_id: string
+        }
+        Update: {
+          canal_id?: string
+          outro_custo_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "produto_outros_custos_canais_canal_id_fkey"
+            columns: ["canal_id"]
+            isOneToOne: false
+            referencedRelation: "canais_venda"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "produto_outros_custos_canais_outro_custo_id_fkey"
+            columns: ["outro_custo_id"]
+            isOneToOne: false
+            referencedRelation: "produto_outros_custos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       produtos: {
         Row: {
           ativo: boolean
           atualizado_em: string
           categoria_id: string | null
           criado_em: string
+          custo_manual: number | null
           descricao: string | null
           id: string
           meta_lucro_pct: number | null
@@ -1406,6 +1642,7 @@ export type Database = {
           preco_praticado: number | null
           rendimento_porcoes: number
           restaurante_id: string
+          tipo: string
         }
         ComputedFields: never
         Insert: {
@@ -1413,6 +1650,7 @@ export type Database = {
           atualizado_em?: string
           categoria_id?: string | null
           criado_em?: string
+          custo_manual?: number | null
           descricao?: string | null
           id?: string
           meta_lucro_pct?: number | null
@@ -1420,12 +1658,14 @@ export type Database = {
           preco_praticado?: number | null
           rendimento_porcoes?: number
           restaurante_id: string
+          tipo?: string
         }
         Update: {
           ativo?: boolean
           atualizado_em?: string
           categoria_id?: string | null
           criado_em?: string
+          custo_manual?: number | null
           descricao?: string | null
           id?: string
           meta_lucro_pct?: number | null
@@ -1433,6 +1673,7 @@ export type Database = {
           preco_praticado?: number | null
           rendimento_porcoes?: number
           restaurante_id?: string
+          tipo?: string
         }
         Relationships: [
           {
@@ -1468,32 +1709,42 @@ export type Database = {
       restaurantes: {
         Row: {
           atualizado_em: string
+          cmv_meta_pct: number | null
           cnpj: string | null
           criado_em: string
           dias_alerta_insumo_desatualizado: number
           faturamento_medio_mensal: number
           id: string
+          itens_por_pedido: number
+          margem_min_pct: number
           meta_lucro_pct: number
           nome: string
+          outros_custos_no_cmv: boolean
         }
         ComputedFields: never
         Insert: {
           atualizado_em?: string
+          cmv_meta_pct?: number | null
           cnpj?: string | null
           criado_em?: string
           dias_alerta_insumo_desatualizado?: number
           faturamento_medio_mensal?: number
           id?: string
+          itens_por_pedido?: number
+          margem_min_pct?: number
           meta_lucro_pct?: number
           nome: string
         }
         Update: {
           atualizado_em?: string
+          cmv_meta_pct?: number | null
           cnpj?: string | null
           criado_em?: string
           dias_alerta_insumo_desatualizado?: number
           faturamento_medio_mensal?: number
           id?: string
+          itens_por_pedido?: number
+          margem_min_pct?: number
           meta_lucro_pct?: number
           nome?: string
         }
@@ -1590,6 +1841,10 @@ export type Database = {
           principal: boolean | null
           receita: number | null
           restaurante_id: string | null
+          mc_ponderada: number | null
+          margem_seguranca_pct: number | null
+          receita_meta_lucro: number | null
+          receita_meta_min: number | null
         }
         ComputedFields: never
         Relationships: [
@@ -1698,6 +1953,20 @@ export type Database = {
           },
         ]
       }
+      vw_insumo_uso: {
+        Row: {
+          insumo_id: string | null
+          n_outros: number | null
+          n_preparos: number | null
+          n_produtos: number | null
+          outros: string | null
+          preparos: string | null
+          produtos: string | null
+          restaurante_id: string | null
+          total_usos: number | null
+        }
+        Relationships: []
+      }
       vw_pre_preparos_custo: {
         Row: {
           custo_total: number | null
@@ -1751,16 +2020,35 @@ export type Database = {
           },
         ]
       }
+      vw_preparo_uso: {
+        Row: {
+          n_preparos_pais: number | null
+          n_produtos: number | null
+          pre_preparo_id: string | null
+          preparos_pais: string | null
+          produtos: string | null
+          restaurante_id: string | null
+          total_usos: number | null
+        }
+        Relationships: []
+      }
       vw_produtos_precificacao: {
         Row: {
           ativo: boolean | null
           categoria_id: string | null
           cmv_pct: number | null
+          custo_base: number | null
+          custo_final: number | null
+          custo_manual: number | null
           custo_porcao: number | null
           custo_total: number | null
           desconto_max_seguro_pct: number | null
+          desconto_min_pct: number | null
           df_pct: number | null
           dv_pct: number | null
+          f_unitaria: number | null
+          itens_sem_custo: number | null
+          k_unidade: number | null
           lucro_liquido_pct: number | null
           lucro_liquido_unit: number | null
           lucro_pct: number | null
@@ -1768,14 +2056,21 @@ export type Database = {
           margem_contribuicao_pct: number | null
           markup: number | null
           nome: string | null
+          p_cmv: number | null
+          preco_equilibrio: number | null
+          preco_meta: number | null
+          preco_minimo: number | null
           preco_praticado: number | null
           preco_sugerido: number | null
           produto_id: string | null
           qtd_itens: number | null
+          rateio_fonte: string | null
           rendimento_porcoes: number | null
           restaurante_id: string | null
           soma_pct: number | null
           status: string | null
+          tipo: string | null
+          u_unidade: number | null
         }
         ComputedFields: never
         Relationships: [
@@ -1822,12 +2117,121 @@ export type Database = {
         ComputedFields: never
         Relationships: []
       }
+      vw_produto_motor: {
+        Row: {
+          ativo: boolean | null
+          b: number | null
+          c_direto: number | null
+          canal_id: string | null
+          canal_nome: string | null
+          categoria_id: string | null
+          config_invalida: boolean | null
+          f_unitaria: number | null
+          g: number | null
+          itens_sem_custo: number | null
+          k_unidade: number | null
+          m: number | null
+          meta_inviavel: boolean | null
+          mmin: number | null
+          nome: string | null
+          p_cmv: number | null
+          p_eq: number | null
+          p_meta: number | null
+          p_min: number | null
+          preco_base: number | null
+          preco_canal_definido: number | null
+          preco_praticado: number | null
+          produto_id: string | null
+          qtd_itens: number | null
+          rateio_fonte: string | null
+          rendimento_porcoes: number | null
+          restaurante_id: string | null
+          t: number | null
+          taxa_pct_total: number | null
+          u_unidade: number | null
+          v: number | null
+          vende: boolean | null
+        }
+        ComputedFields: never
+        Relationships: []
+      }
+      vw_produto_motor_calc: {
+        Row: {
+          ativo: boolean | null
+          b: number | null
+          c_direto: number | null
+          canal_id: string | null
+          canal_nome: string | null
+          categoria_id: string | null
+          config_invalida: boolean | null
+          custo_total_no_preco: number | null
+          f_unitaria: number | null
+          g: number | null
+          itens_sem_custo: number | null
+          k_unidade: number | null
+          lucro_estimado: number | null
+          m: number | null
+          mc: number | null
+          meta_inviavel: boolean | null
+          mmin: number | null
+          nome: string | null
+          p_cmv: number | null
+          p_eq: number | null
+          p_meta: number | null
+          p_min: number | null
+          p_sugerido: number | null
+          preco_base: number | null
+          preco_canal_definido: number | null
+          preco_praticado: number | null
+          produto_id: string | null
+          qtd_itens: number | null
+          rateio_fonte: string | null
+          rendimento_porcoes: number | null
+          restaurante_id: string | null
+          t: number | null
+          taxa_pct_total: number | null
+          u_unidade: number | null
+          v: number | null
+          outros_custos_unit: number | null
+          outros_custos_qtd: number | null
+          outros_custos_dup: boolean | null
+          pe_unidades_mes: number | null
+          q_ref: number | null
+          q_ref_cenario: number | null
+          q_ref_implicita: number | null
+          vende: boolean | null
+        }
+        ComputedFields: never
+        Relationships: []
+      }
+      vw_rateio_fixas: {
+        Row: {
+          canal_id: string | null
+          f_unitaria: number | null
+          fonte: string | null
+          participacao: number | null
+          produto_id: string | null
+          qtd_ref: number | null
+          receita_ref: number | null
+          restaurante_id: string | null
+        }
+        ComputedFields: never
+        Relationships: []
+      }
     }
     Functions: {
       buscar_insumos_similares: {
         Args: { p_limite?: number; p_restaurante: string; p_texto: string }
         Returns: {
           insumo_id: string
+          nome: string
+          score: number
+        }[]
+      }
+      buscar_preparos_similares: {
+        Args: { p_limite?: number; p_restaurante: string; p_texto: string }
+        Returns: {
+          pre_preparo_id: string
           nome: string
           score: number
         }[]

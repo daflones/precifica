@@ -1,4 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 
 export function PageHeader({
@@ -7,12 +8,14 @@ export function PageHeader({
   icon: Icon,
   acaoLabel,
   onAcao,
+  acoesExtra,
 }: {
   titulo: string
-  descricao?: string
+  descricao?: ReactNode
   icon?: LucideIcon
   acaoLabel?: string
   onAcao?: () => void
+  acoesExtra?: ReactNode
 }) {
   return (
     <div className="mb-6 flex items-start justify-between gap-4">
@@ -27,11 +30,14 @@ export function PageHeader({
           {descricao && <p className="mt-1 text-sm text-slate-500">{descricao}</p>}
         </div>
       </div>
-      {acaoLabel && onAcao && (
-        <Button variante="primario" onClick={onAcao}>
-          {acaoLabel}
-        </Button>
-      )}
+      <div className="flex items-center gap-2">
+        {acoesExtra}
+        {acaoLabel && onAcao && (
+          <Button variante="primario" onClick={onAcao}>
+            {acaoLabel}
+          </Button>
+        )}
+      </div>
     </div>
   )
 }

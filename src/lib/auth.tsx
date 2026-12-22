@@ -26,9 +26,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSession(s)
       setCarregando(false)
     })
+    // Abas suspensas pausam o timer de refresh do Supabase e o token expira —
+    // ao voltar o foco, getSession() renova antes das próximas queries
+    const aoFocar = () => {
+      if (document.visibilityState === 'visible') void supabase.auth.getSession()
+    }
+    window.addEventListener('visibilitychange', aoFocar)
+    window.addEventListener('focus', aoFocar)
     return () => {
       ativo = false
       sub.subscription.unsubscribe()
+      window.removeEventListener('visibilitychange', aoFocar)
+      window.removeEventListener('focus', aoFocar)
     }
   }, [])
 

@@ -18,6 +18,12 @@ const DashboardPage = lazy(() =>
 const ProdutosPage = lazy(() =>
   import('@/features/produtos/ProdutosPage').then((m) => ({ default: m.ProdutosPage })),
 )
+const BebidasPage = lazy(() =>
+  import('@/features/bebidas/BebidasPage').then((m) => ({ default: m.BebidasPage })),
+)
+const DrinksPage = lazy(() =>
+  import('@/features/drinks/DrinksPage').then((m) => ({ default: m.DrinksPage })),
+)
 const PrePreparosPage = lazy(() =>
   import('@/features/pre-preparos/PrePreparosPage').then((m) => ({ default: m.PrePreparosPage })),
 )
@@ -97,6 +103,8 @@ function Rotas() {
         <Route index element={<DashboardPage />} />
         <Route path="produtos" element={<ProdutosPage />} />
         <Route path="produtos/:id" element={<ProdutosPage />} />
+        <Route path="bebidas" element={<BebidasPage />} />
+        <Route path="drinks" element={<DrinksPage />} />
         <Route path="pre-preparos" element={<PrePreparosPage />} />
         <Route path="pre-preparos/:id" element={<PrePreparosPage />} />
         <Route path="insumos" element={<InsumosPage />} />

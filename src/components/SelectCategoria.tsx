@@ -4,13 +4,13 @@ import { Plus, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { supabase } from '@/lib/supabase'
 import { useRestaurante } from '@/hooks/useRestaurante'
-import { erroAmigavel } from '@/lib/formatadores'
+import { erroAmigavel, capitalizar } from '@/lib/formatadores'
 import { Button } from '@/components/ui/button'
 import { Input, Select } from '@/components/ui/input'
 
 export type CategoriaItem = { id: string; nome: string; ordem: number }
 
-export function useCategorias(tipo: 'produto' | 'insumo') {
+export function useCategorias(tipo: 'produto' | 'insumo' | 'despesa') {
   const { data: restaurante } = useRestaurante()
   return useQuery({
     queryKey: ['categorias', tipo, restaurante?.id],
@@ -31,13 +31,14 @@ export function useCategorias(tipo: 'produto' | 'insumo') {
 const NOVA_CATEGORIA = '__nova__'
 
 type Props = {
-  tipo: 'produto' | 'insumo'
+  tipo: 'produto' | 'insumo' | 'despesa'
   value: string
   onChange: (id: string) => void
   id?: string
+  className?: string
 }
 
-export function SelectCategoria({ tipo, value, onChange, id }: Props) {
+export function SelectCategoria({ tipo, value, onChange, id, className }: Props) {
   const queryClient = useQueryClient()
   const { data: restaurante } = useRestaurante()
   const { data: categorias } = useCategorias(tipo)
@@ -49,7 +50,7 @@ export function SelectCategoria({ tipo, value, onChange, id }: Props) {
       const ordem = (categorias ?? []).reduce((m, c) => Math.max(m, c.ordem), 0) + 1
       const { data, error } = await supabase
         .from('categorias')
-        .insert({ restaurante_id: restaurante!.id, tipo, nome: nome.trim(), ordem })
+        .insert({ restaurante_id: restaurante!.id, tipo, nome: capitalizar(nome), ordem })
         .select('id')
         .single()
       if (error) throw error
@@ -94,6 +95,7 @@ export function SelectCategoria({ tipo, value, onChange, id }: Props) {
   return (
     <Select
       id={id}
+      className={className}
       value={value}
       onChange={(e) => {
         if (e.target.value === NOVA_CATEGORIA) setCriando(true)

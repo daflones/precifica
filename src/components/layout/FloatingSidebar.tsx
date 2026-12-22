@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { AnimatePresence, motion } from 'motion/react'
@@ -15,6 +16,8 @@ import {
   Sparkles,
   PanelLeftClose,
   PanelLeftOpen,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useRestaurante } from '@/hooks/useRestaurante'
@@ -29,7 +32,11 @@ export const secoes = [
   {
     rotulo: 'Gestão',
     itens: [
-      { to: '/produtos', label: 'Produtos', icon: UtensilsCrossed },
+      { to: '/produtos', label: 'Produtos', icon: UtensilsCrossed, filhos: [
+        { to: '/produtos', label: 'Pratos', end: true },
+        { to: '/bebidas', label: 'Bebidas' },
+        { to: '/drinks', label: 'Drinks' },
+      ] },
       { to: '/pre-preparos', label: 'Pré-preparos', icon: ChefHat },
       { to: '/insumos', label: 'Insumos', icon: Package },
       { to: '/despesas', label: 'Despesas', icon: Receipt },
@@ -71,6 +78,7 @@ function ItemNav({
   end,
   badge,
   colapsado,
+  filhos,
 }: {
   to: string
   label: string
@@ -78,38 +86,72 @@ function ItemNav({
   end?: boolean
   badge?: number
   colapsado?: boolean
+  filhos?: { to: string; label: string; end?: boolean }[]
 }) {
   const { pathname } = useLocation()
-  const ativo = end ? pathname === to : pathname.startsWith(to)
+  const filhoAtivo = (f: { to: string; end?: boolean }) => (f.end ? pathname === f.to : pathname.startsWith(f.to))
+  const grupoAtivo = Boolean(filhos?.some(filhoAtivo))
+  const [aberto, setAberto] = useState(grupoAtivo)
+  useEffect(() => { if (grupoAtivo) setAberto(true) }, [grupoAtivo])
+  const ativo = (end ? pathname === to : pathname.startsWith(to)) || grupoAtivo
   return (
-    <NavLink
-      to={to}
-      end={end}
-      title={colapsado ? label : undefined}
-      className={cn(
-        'relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors',
-        ativo ? 'text-white' : 'text-verde-100/60 hover:bg-white/5 hover:text-white',
-        colapsado && 'justify-center px-0',
+    <div>
+      <NavLink
+        to={to}
+        end={end}
+        title={colapsado ? label : undefined}
+        className={cn(
+          'relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors',
+          ativo ? 'text-white' : 'text-verde-100/60 hover:bg-white/5 hover:text-white',
+          colapsado && 'justify-center px-0',
+        )}
+      >
+        {ativo && (
+          <motion.span
+            layoutId="sidebar-item-ativo"
+            className="absolute inset-0 rounded-xl bg-white/12 ring-1 ring-white/15"
+            transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+          />
+        )}
+        <Icon className="relative z-10 h-[18px] w-[18px] shrink-0" />
+        {!colapsado && <span className="relative z-10 flex-1 truncate">{label}</span>}
+        {!colapsado && (badge ?? 0) > 0 && (
+          <span className="relative z-10 rounded-full bg-ambar-500 px-2 py-0.5 text-[11px] font-bold text-verde-950 tnum">
+            {badge}
+          </span>
+        )}
+        {colapsado && (badge ?? 0) > 0 && (
+          <span className="absolute right-1 top-1 z-10 h-2 w-2 rounded-full bg-ambar-500" />
+        )}
+        {filhos && !colapsado && (
+          <span
+            role="button"
+            aria-label={aberto ? 'Recolher submenu' : 'Expandir submenu'}
+            className="relative z-10 rounded-md p-0.5 hover:bg-white/15"
+            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setAberto(!aberto) }}
+          >
+            {aberto ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+          </span>
+        )}
+      </NavLink>
+      {filhos && !colapsado && aberto && (
+        <div className="ml-9 mt-0.5 space-y-0.5 border-l border-white/10 pl-3">
+          {filhos.map((f) => (
+            <NavLink
+              key={f.to}
+              to={f.to}
+              end={f.end}
+              className={cn(
+                'block truncate rounded-lg px-2.5 py-1.5 text-[13px] transition-colors',
+                filhoAtivo(f) ? 'bg-white/12 font-medium text-white' : 'text-verde-100/50 hover:bg-white/5 hover:text-white',
+              )}
+            >
+              {f.label}
+            </NavLink>
+          ))}
+        </div>
       )}
-    >
-      {ativo && (
-        <motion.span
-          layoutId="sidebar-item-ativo"
-          className="absolute inset-0 rounded-xl bg-white/12 ring-1 ring-white/15"
-          transition={{ type: 'spring', stiffness: 450, damping: 35 }}
-        />
-      )}
-      <Icon className="relative z-10 h-[18px] w-[18px] shrink-0" />
-      {!colapsado && <span className="relative z-10 flex-1 truncate">{label}</span>}
-      {!colapsado && (badge ?? 0) > 0 && (
-        <span className="relative z-10 rounded-full bg-ambar-500 px-2 py-0.5 text-[11px] font-bold text-verde-950 tnum">
-          {badge}
-        </span>
-      )}
-      {colapsado && (badge ?? 0) > 0 && (
-        <span className="absolute right-1 top-1 z-10 h-2 w-2 rounded-full bg-ambar-500" />
-      )}
-    </NavLink>
+    </div>
   )
 }
 

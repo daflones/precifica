@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Settings, Plus, Trash2, Edit2, Building2, Tag, Truck } from 'lucide-react'
+import { Settings, Plus, Trash2, Edit2, Building2, Tag, Truck, AlertTriangle, X, ChevronUp, ChevronDown } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useRestaurante } from '@/hooks/useRestaurante'
 import { PageHeader } from '@/components/ui/page-header'
@@ -11,9 +12,11 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
 import { percentual } from '@/lib/formatadores'
+import { META_LUCRO_PADRAO, MARGEM_MIN_PADRAO } from '@/lib/calculos'
 import type { Database } from '@/lib/database.types'
 
 type Canal = Database['precifica']['Tables']['canais_venda']['Row']
@@ -21,15 +24,25 @@ type Categoria = Database['precifica']['Tables']['categorias']['Row']
 type Fornecedor = Database['precifica']['Tables']['fornecedores']['Row']
 
 type Tab = 'restaurante' | 'canais' | 'categorias' | 'fornecedores'
+const TABS_VALIDAS: Tab[] = ['restaurante', 'canais', 'categorias', 'fornecedores']
+type TipoCategoria = 'produto' | 'insumo' | 'despesa'
 
 export function ConfiguracoesPage() {
   const queryClient = useQueryClient()
   const { data: restaurante } = useRestaurante()
-  const [tab, setTab] = useState<Tab>('restaurante')
+  const [searchParams] = useSearchParams()
+  const [tab, setTab] = useState<Tab>(() => (TABS_VALIDAS.includes(searchParams.get('tab') as Tab) ? (searchParams.get('tab') as Tab) : 'restaurante'))
   const [dialogOpen, setDialogOpen] = useState(false)
   const [dialogTipo, setDialogTipo] = useState<'canal' | 'categoria' | 'fornecedor'>('canal')
   const [editando, setEditando] = useState<any>(null)
-  const [form, setForm] = useState({ nome: '', meta_lucro_pct: '', dias_alerta: '', comissao_pct: '', taxa_pagamento_pct: '', tipo: 'produto' as 'produto' | 'insumo', cnpj: '', contato: '' })
+  const [excluindoCat, setExcluindoCat] = useState<Categoria | null>(null)
+  const [form, setForm] = useState({ nome: '', meta_lucro_pct: '', dias_alerta: '', comissao_pct: '', taxa_pagamento_pct: '', tipo: 'produto' as TipoCategoria, cnpj: '', contato: '', itens_por_pedido: '', cmv_meta_pct: '' })
+
+  useEffect(() => {
+    const t = searchParams.get('tab') as Tab | null
+    if (t && TABS_VALIDAS.includes(t)) setTab(t)
+  }, [searchParams])
+  const [avisoMetaDispensado, setAvisoMetaDispensado] = useState(() => localStorage.getItem('precifica_aviso_meta_20_12') === '1')
 
   const { data: canais } = useQuery({
     queryKey: ['canais', restaurante?.id],
@@ -65,8 +78,9 @@ export function ConfiguracoesPage() {
     mutationFn: async () => {
       if (!restaurante?.id) throw new Error('Restaurante não encontrado')
       const payload: any = { nome: form.nome }
-      if (form.meta_lucro_pct) payload.meta_lucro_pct = Number(form.meta_lucro_pct.replace(',', '.'))
       if (form.dias_alerta) payload.dias_alerta_insumo_desatualizado = Number(form.dias_alerta)
+      if (form.itens_por_pedido) payload.itens_por_pedido = Number(form.itens_por_pedido.replace(',', '.'))
+      payload.cmv_meta_pct = form.cmv_meta_pct ? Number(form.cmv_meta_pct.replace(',', '.')) : null
       const { error } = await supabase.from('restaurantes').update(payload).eq('id', restaurante.id)
       if (error) throw error
     },
@@ -86,7 +100,7 @@ export function ConfiguracoesPage() {
         payload.taxa_pagamento_pct = Number(form.taxa_pagamento_pct.replace(',', '.')) || 0
       } else if (dialogTipo === 'categoria') {
         payload.tipo = form.tipo
-        payload.ordem = 0
+        payload.ordem = (categorias ?? []).filter((c) => c.tipo === form.tipo).reduce((m, c) => Math.max(m, c.ordem), 0) + 1
       } else if (dialogTipo === 'fornecedor') {
         payload.cnpj = form.cnpj || null
         payload.contato = form.contato || null
@@ -132,20 +146,41 @@ export function ConfiguracoesPage() {
   })
 
   const excluir = useMutation({
-    mutationFn: async (id: string) => {
-      const tabela = dialogTipo === 'canal' ? 'canais_venda' : dialogTipo === 'categoria' ? 'categorias' : 'fornecedores'
+    mutationFn: async ({ tipo, id }: { tipo: 'canal' | 'categoria' | 'fornecedor'; id: string }) => {
+      const tabela = tipo === 'canal' ? 'canais_venda' : tipo === 'categoria' ? 'categorias' : 'fornecedores'
       const { error } = await supabase.from(tabela).delete().eq('id', id)
       if (error) throw error
+      return tipo
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [dialogTipo === 'canal' ? 'canais' : dialogTipo === 'categoria' ? 'categorias' : 'fornecedores'] })
+    onSuccess: (tipo) => {
+      queryClient.invalidateQueries({ queryKey: [tipo === 'canal' ? 'canais' : tipo === 'categoria' ? 'categorias' : 'fornecedores'] })
+      queryClient.invalidateQueries({ queryKey: ['categorias'] })
+      setExcluindoCat(null)
       toast.success('Registro excluído')
     },
     onError: () => toast.error('Erro ao excluir'),
   })
 
+  const moverCategoria = useMutation({
+    mutationFn: async ({ cat, dir }: { cat: Categoria; dir: -1 | 1 }) => {
+      const grupo = (categorias ?? [])
+        .filter((c) => c.tipo === cat.tipo)
+        .sort((a, b) => a.ordem - b.ordem || a.nome.localeCompare(b.nome))
+      const i = grupo.findIndex((c) => c.id === cat.id)
+      const vizinho = grupo[i + dir]
+      if (!vizinho) return
+      ;[grupo[i], grupo[i + dir]] = [vizinho, cat]
+      const { error } = await supabase.from('categorias').upsert(
+        grupo.map((c, idx) => ({ id: c.id, restaurante_id: restaurante!.id, tipo: c.tipo, nome: c.nome, ordem: idx + 1 })),
+      )
+      if (error) throw error
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['categorias'] }),
+    onError: () => toast.error('Erro ao reordenar'),
+  })
+
   function resetForm() {
-    setForm({ nome: '', meta_lucro_pct: '', dias_alerta: '', comissao_pct: '', taxa_pagamento_pct: '', tipo: 'produto', cnpj: '', contato: '' })
+    setForm({ nome: '', meta_lucro_pct: '', dias_alerta: '', comissao_pct: '', taxa_pagamento_pct: '', tipo: 'produto', cnpj: '', contato: '', itens_por_pedido: '', cmv_meta_pct: '' })
   }
 
   function abrirDialog(tipo: 'canal' | 'categoria' | 'fornecedor', item?: any) {
@@ -158,9 +193,11 @@ export function ConfiguracoesPage() {
         dias_alerta: '',
         comissao_pct: item.comissao_pct?.toString() || '',
         taxa_pagamento_pct: item.taxa_pagamento_pct?.toString() || '',
-        tipo: (item.tipo === 'produto' ? 'produto' : 'insumo'),
+        tipo: (['produto', 'insumo', 'despesa'].includes(item.tipo) ? item.tipo : 'produto') as TipoCategoria,
         cnpj: item.cnpj || '',
         contato: item.contato || '',
+        itens_por_pedido: '',
+        cmv_meta_pct: '',
       })
     } else {
       resetForm()
@@ -197,28 +234,73 @@ export function ConfiguracoesPage() {
       </div>
 
       {tab === 'restaurante' && (
-        <GlassCard>
-          <div>
-            <h3 className="text-sm font-semibold text-verde-950">Dados do restaurante</h3>
-          </div>
-          <div className="space-y-4 max-w-lg">
-            <div className="space-y-1.5">
-              <Label htmlFor="nome">Nome</Label>
-              <Input id="nome" defaultValue={restaurante?.nome} onChange={(e) => setForm({ ...form, nome: e.target.value })} />
+        <div className="space-y-4">
+          {!avisoMetaDispensado && (
+            <div className="flex items-start gap-3 rounded-2xl bg-ambar-50 px-4 py-3 text-sm text-ambar-900 ring-1 ring-ambar-200">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <div className="flex-1">
+                <p className="font-medium">Nova regra de metas do Precifica</p>
+                <p className="mt-0.5 text-xs leading-relaxed">
+                  A meta de lucro agora é <strong>20%</strong> e a margem mínima <strong>12%</strong> para todos os restaurantes.
+                  Produtos que pareciam saudáveis podem ter mudado de status — não é erro. Nenhum preço praticado foi alterado.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="text-ambar-700 hover:text-ambar-900"
+                onClick={() => { localStorage.setItem('precifica_aviso_meta_20_12', '1'); setAvisoMetaDispensado(true) }}
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="meta_lucro_pct">Meta de lucro (%)</Label>
-              <Input id="meta_lucro_pct" defaultValue={restaurante?.meta_lucro_pct} onChange={(e) => setForm({ ...form, meta_lucro_pct: e.target.value })} placeholder="15" />
+          )}
+          <GlassCard>
+            <div>
+              <h3 className="text-sm font-semibold text-verde-950">Dados do restaurante</h3>
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="dias_alerta">Dias para alerta de insumo desatualizado</Label>
-              <Input id="dias_alerta" type="number" defaultValue={restaurante?.dias_alerta_insumo_desatualizado} onChange={(e) => setForm({ ...form, dias_alerta: e.target.value })} placeholder="30" />
+            <div className="space-y-4 max-w-lg">
+              <div className="space-y-1.5">
+                <Label htmlFor="nome">Nome</Label>
+                <Input id="nome" defaultValue={restaurante?.nome} onChange={(e) => setForm({ ...form, nome: e.target.value })} />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label>Meta de lucro (%)</Label>
+                  <Input value={`${restaurante?.meta_lucro_pct ?? META_LUCRO_PADRAO}%`} disabled title="Meta padrão do Precifica" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Margem mínima (%)</Label>
+                  <Input value={`${restaurante?.margem_min_pct ?? MARGEM_MIN_PADRAO}%`} disabled title="Mínimo padrão do Precifica" />
+                </div>
+              </div>
+              <p className="text-xs text-slate-500">
+                Metas padrão do Precifica aplicadas a todos os restaurantes: preço sugerido busca {META_LUCRO_PADRAO}% de lucro
+                e o preço mínimo garante {MARGEM_MIN_PADRAO}%. Os valores anteriores ficam registrados para auditoria.
+              </p>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="cmv_meta_pct">Meta de CMV (%, opcional)</Label>
+                  <Input id="cmv_meta_pct" inputMode="decimal" defaultValue={restaurante?.cmv_meta_pct ?? ''} onChange={(e) => setForm({ ...form, cmv_meta_pct: e.target.value })} placeholder="ex.: 30" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="itens_pedido">Itens por pedido</Label>
+                  <Input id="itens_pedido" inputMode="decimal" defaultValue={restaurante?.itens_por_pedido ?? 1} onChange={(e) => setForm({ ...form, itens_por_pedido: e.target.value })} placeholder="1" />
+                </div>
+              </div>
+              <p className="text-xs text-slate-500">
+                A meta de CMV, quando definida, também limita o preço sugerido para baixo (sugerido = maior entre meta de lucro e meta de CMV).
+                Itens por pedido rateia despesas "por pedido" entre as unidades vendidas.
+              </p>
+              <div className="space-y-1.5">
+                <Label htmlFor="dias_alerta">Dias para alerta de insumo desatualizado</Label>
+                <Input id="dias_alerta" type="number" defaultValue={restaurante?.dias_alerta_insumo_desatualizado} onChange={(e) => setForm({ ...form, dias_alerta: e.target.value })} placeholder="30" />
+              </div>
+              <Button variante="primario" onClick={() => salvarRestaurante.mutate()} disabled={salvarRestaurante.isPending}>
+                {salvarRestaurante.isPending ? 'Salvando…' : 'Salvar'}
+              </Button>
             </div>
-            <Button variante="primario" onClick={() => salvarRestaurante.mutate()} disabled={salvarRestaurante.isPending}>
-              {salvarRestaurante.isPending ? 'Salvando…' : 'Salvar'}
-            </Button>
-          </div>
-        </GlassCard>
+          </GlassCard>
+        </div>
       )}
 
       {tab === 'canais' && (
@@ -250,7 +332,7 @@ export function ConfiguracoesPage() {
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-2">
                         <Button variante="fantasma" tamanho="sm" onClick={() => abrirDialog('canal', c)}><Edit2 className="h-4 w-4" /></Button>
-                        <Button variante="fantasma" tamanho="sm" onClick={() => excluir.mutate(c.id)}><Trash2 className="h-4 w-4 text-red-600" /></Button>
+                        <Button variante="fantasma" tamanho="sm" onClick={() => excluir.mutate({ tipo: 'canal', id: c.id })}><Trash2 className="h-4 w-4 text-red-600" /></Button>
                       </div>
                     </TableCell>
                   </TableRow>
@@ -264,7 +346,10 @@ export function ConfiguracoesPage() {
       {tab === 'categorias' && (
         <GlassCard>
           <div className="flex flex-row items-center justify-between">
-            <h3 className="text-sm font-semibold text-verde-950">Categorias</h3>
+            <div>
+              <h3 className="text-sm font-semibold text-verde-950">Categorias</h3>
+              <p className="text-xs text-slate-500">De produtos (pratos, bebidas e drinks), insumos e despesas — a ordem define o agrupamento nas listas.</p>
+            </div>
             <Button variante="primario" tamanho="sm" onClick={() => abrirDialog('categoria')}>
               <Plus className="h-4 w-4" /> Nova categoria
             </Button>
@@ -279,18 +364,24 @@ export function ConfiguracoesPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {categorias?.map((c) => (
-                  <TableRow key={c.id}>
-                    <TableCell className="font-medium">{c.nome}</TableCell>
-                    <TableCell><Badge tom={c.tipo === 'produto' ? 'verde' : 'ambar'}>{c.tipo === 'produto' ? 'Produto' : 'Insumo'}</Badge></TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex justify-end gap-2">
-                        <Button variante="fantasma" tamanho="sm" onClick={() => abrirDialog('categoria', c)}><Edit2 className="h-4 w-4" /></Button>
-                        <Button variante="fantasma" tamanho="sm" onClick={() => excluir.mutate(c.id)}><Trash2 className="h-4 w-4 text-red-600" /></Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {categorias?.map((c) => {
+                  const grupo = (categorias ?? []).filter((x) => x.tipo === c.tipo).sort((a, b) => a.ordem - b.ordem || a.nome.localeCompare(b.nome))
+                  const pos = grupo.findIndex((x) => x.id === c.id)
+                  return (
+                    <TableRow key={c.id}>
+                      <TableCell className="font-medium">{c.nome}</TableCell>
+                      <TableCell><Badge tom={c.tipo === 'produto' ? 'verde' : c.tipo === 'insumo' ? 'ambar' : 'padrao'}>{c.tipo === 'produto' ? 'Produto' : c.tipo === 'insumo' ? 'Insumo' : 'Despesa'}</Badge></TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex justify-end gap-1">
+                          <Button variante="fantasma" tamanho="sm" disabled={pos <= 0 || moverCategoria.isPending} onClick={() => moverCategoria.mutate({ cat: c, dir: -1 })} title="Mover para cima"><ChevronUp className="h-4 w-4" /></Button>
+                          <Button variante="fantasma" tamanho="sm" disabled={pos < 0 || pos >= grupo.length - 1 || moverCategoria.isPending} onClick={() => moverCategoria.mutate({ cat: c, dir: 1 })} title="Mover para baixo"><ChevronDown className="h-4 w-4" /></Button>
+                          <Button variante="fantasma" tamanho="sm" onClick={() => abrirDialog('categoria', c)}><Edit2 className="h-4 w-4" /></Button>
+                          <Button variante="fantasma" tamanho="sm" onClick={() => setExcluindoCat(c)}><Trash2 className="h-4 w-4 text-red-600" /></Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
               </TableBody>
             </Table>
           </div>
@@ -324,7 +415,7 @@ export function ConfiguracoesPage() {
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-2">
                         <Button variante="fantasma" tamanho="sm" onClick={() => abrirDialog('fornecedor', f)}><Edit2 className="h-4 w-4" /></Button>
-                        <Button variante="fantasma" tamanho="sm" onClick={() => excluir.mutate(f.id)}><Trash2 className="h-4 w-4 text-red-600" /></Button>
+                        <Button variante="fantasma" tamanho="sm" onClick={() => excluir.mutate({ tipo: 'fornecedor', id: f.id })}><Trash2 className="h-4 w-4 text-red-600" /></Button>
                       </div>
                     </TableCell>
                   </TableRow>
@@ -360,10 +451,12 @@ export function ConfiguracoesPage() {
             {dialogTipo === 'categoria' && (
               <div className="space-y-1.5">
                 <Label htmlFor="tipo">Tipo</Label>
-                <Select id="tipo" value={form.tipo} onChange={(e) => setForm({ ...form, tipo: (e.target.value === 'produto' ? 'produto' : 'insumo') })}>
+                <Select id="tipo" value={form.tipo} onChange={(e) => setForm({ ...form, tipo: e.target.value as TipoCategoria })}>
                   <option value="produto">Produto</option>
                   <option value="insumo">Insumo</option>
+                  <option value="despesa">Despesa</option>
                 </Select>
+                <p className="text-xs text-slate-500">Categorias de produto valem para Pratos, Bebidas e Drinks.</p>
               </div>
             )}
             {dialogTipo === 'fornecedor' && (
@@ -387,6 +480,17 @@ export function ConfiguracoesPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        aberto={Boolean(excluindoCat)}
+        titulo="Excluir categoria"
+        mensagem={`Excluir a categoria "${excluindoCat?.nome}"? Os itens que usam essa categoria ficam sem categoria — nada é apagado.`}
+        confirmar="Excluir"
+        tom="perigo"
+        carregando={excluir.isPending}
+        onConfirmar={() => excluindoCat && excluir.mutate({ tipo: 'categoria', id: excluindoCat.id })}
+        onCancelar={() => setExcluindoCat(null)}
+      />
     </div>
   )
 }

@@ -9,25 +9,50 @@ import { Input, Select } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { SelectCategoria } from '@/components/SelectCategoria'
-import { parseMoedaBR, erroAmigavel } from '@/lib/formatadores'
+import { parseMoedaBR, erroAmigavel, capitalizar, moeda, convUnLocal, FAMILIA_UN } from '@/lib/formatadores'
 import type { Database } from '@/lib/database.types'
 
 type Insumo = Database['precifica']['Tables']['insumos']['Row']
 type Fornecedor = Database['precifica']['Tables']['fornecedores']['Row']
 
-const UNIDADES_USO = ['g', 'ml', 'un'] as const
+const UNIDADES_USO = ['kg', 'g', 'l', 'ml', 'un'] as const
 
 const UNIDADES_COMPRA = ['un', 'cx', 'pct', 'saco', 'kg', 'g', 'L', 'ml', 'dz', 'lata', 'garrafa', 'fardo', 'bandeja', 'pote'] as const
 const UNIDADE_OUTRA = '__outra__'
 
-const CONVERSOES_QTD: Record<string, Record<string, string>> = {
-  kg: { g: '1000' },
-  L: { ml: '1000' },
+const CONVERSOES_QTD: Record<string, Record<string, { qtd: string; un: string }>> = {
+  kg: { g: { qtd: '1', un: 'kg' } },
+  L: { ml: { qtd: '1', un: 'l' } },
 }
 
 const formVazio = {
-  nome: '', unidade_compra: 'cx', unidade_uso: 'g' as string, qtd_por_embalagem: '',
-  preco_compra: '', fator_correcao: '1', categoria_id: '', fornecedor_id: '', ativo: true,
+  nome: '', unidade_compra: 'cx', unidade_uso: 'g' as string, qtd_por_embalagem: '', emb_un: 'g' as string,
+  preco_emb: '', preco_un: 'kg' as string, preco_un_val: '', precoFonte: 'emb' as 'emb' | 'un',
+  fator_correcao: '1', categoria_id: '', fornecedor_id: '', ativo: true, sem_custo: false,
+}
+
+type FormInsumo = typeof formVazio
+
+const fmtNum = (n: number) => String(Math.round(n * 1e6) / 1e6)
+
+const compraNorm = (f: FormInsumo) => f.unidade_compra.trim().toLowerCase()
+const compraEmFamilia = (f: FormInsumo) => (FAMILIA_UN[f.unidade_uso] ?? []).includes(compraNorm(f))
+
+// Quantidade de unidade_uso contida em 1 unidade_compra
+function qtdBaseForm(f: FormInsumo): number {
+  return convUnLocal(parseMoedaBR(f.qtd_por_embalagem) || 0, f.emb_un, f.unidade_uso) ?? 0
+}
+
+// Preenche automaticamente o campo de preço que não foi o último editado
+function sincronizarPreco(f: FormInsumo): FormInsumo {
+  const qb = qtdBaseForm(f)
+  const c1 = convUnLocal(1, f.preco_un, f.unidade_uso) ?? 1
+  const pE = parseMoedaBR(f.preco_emb) || 0
+  const pU = parseMoedaBR(f.preco_un_val) || 0
+  if (f.precoFonte === 'un') {
+    return { ...f, preco_emb: pU > 0 && qb > 0 ? fmtNum((pU / c1) * qb) : '' }
+  }
+  return { ...f, preco_un_val: pE > 0 && qb > 0 ? fmtNum((pE / qb) * c1) : '' }
 }
 
 type Props = {
@@ -47,17 +72,26 @@ export function InsumoFormDialog({ open, onOpenChange, insumo, onSalvo }: Props)
     if (!open) return
     setUnidadeCustom(Boolean(insumo && !(UNIDADES_COMPRA as readonly string[]).includes(insumo.unidade_compra)))
     if (insumo) {
-      setForm({
+      // exibe a embalagem na unidade mais legível: 5000 g → "5 kg"
+      const base = insumo.qtd_por_embalagem ?? 1
+      const uso = insumo.unidade_uso
+      const unMaior = uso === 'g' ? 'kg' : uso === 'ml' ? 'l' : null
+      const usarMaior = unMaior && base >= 1000 && base % 1000 === 0
+      setForm(sincronizarPreco({
         nome: insumo.nome,
         unidade_compra: insumo.unidade_compra,
-        unidade_uso: insumo.unidade_uso,
-        qtd_por_embalagem: insumo.qtd_por_embalagem?.toString() ?? '1',
-        preco_compra: insumo.preco_compra?.toString() ?? '',
+        unidade_uso: uso,
+        qtd_por_embalagem: (usarMaior ? base / 1000 : base).toString(),
+        emb_un: usarMaior ? unMaior! : uso,
+        preco_emb: insumo.preco_compra?.toString() ?? '',
+        preco_un: usarMaior ? unMaior! : uso,
+        preco_un_val: '', precoFonte: 'emb',
         fator_correcao: insumo.fator_correcao?.toString() ?? '1',
         categoria_id: insumo.categoria_id ?? '',
         fornecedor_id: insumo.fornecedor_id ?? '',
         ativo: insumo.ativo,
-      })
+        sem_custo: insumo.sem_custo ?? false,
+      }))
     } else {
       setForm(formVazio)
     }
@@ -76,15 +110,16 @@ export function InsumoFormDialog({ open, onOpenChange, insumo, onSalvo }: Props)
     mutationFn: async () => {
       if (!restaurante?.id) throw new Error('Restaurante não encontrado')
       const payload = {
-        nome: form.nome.trim(),
+        nome: capitalizar(form.nome),
         unidade_compra: form.unidade_compra.trim() || 'un',
         unidade_uso: form.unidade_uso,
-        qtd_por_embalagem: parseMoedaBR(form.qtd_por_embalagem) || 1,
-        preco_compra: parseMoedaBR(form.preco_compra),
+        qtd_por_embalagem: qtdBaseForm(form) || 1,
+        preco_compra: parseMoedaBR(form.preco_emb),
         fator_correcao: parseMoedaBR(form.fator_correcao) || 1,
         categoria_id: form.categoria_id || null,
         fornecedor_id: form.fornecedor_id || null,
         ativo: form.ativo,
+        sem_custo: form.sem_custo,
       }
       const { data, error } = insumo
         ? await supabase.from('insumos').update(payload).eq('id', insumo.id).select('id').single()
@@ -104,7 +139,16 @@ export function InsumoFormDialog({ open, onOpenChange, insumo, onSalvo }: Props)
     onError: (e) => toast.error(erroAmigavel(e)),
   })
 
-  const qtdObrigatoria = form.unidade_compra.trim() !== form.unidade_uso
+  const emFam = compraEmFamilia(form)
+  const qtdBase = qtdBaseForm(form)
+  const c1 = convUnLocal(1, form.preco_un, form.unidade_uso) ?? 1
+  const pE = parseMoedaBR(form.preco_emb) || 0
+  const pU = parseMoedaBR(form.preco_un_val) || 0
+  const custo = form.precoFonte === 'un' ? (c1 > 0 ? pU / c1 : 0) : (qtdBase > 0 ? pE / qtdBase : 0)
+
+  const mudarPrecoUn = (nova: string) => {
+    setForm(sincronizarPreco({ ...form, preco_un: nova }))
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -142,8 +186,15 @@ export function InsumoFormDialog({ open, onOpenChange, insumo, onSalvo }: Props)
                     setForm({ ...form, unidade_compra: '' })
                   } else {
                     const compra = e.target.value
+                    const compraFisica = (FAMILIA_UN[form.unidade_uso] ?? []).includes(compra.toLowerCase())
                     const sugestao = CONVERSOES_QTD[compra]?.[form.unidade_uso]
-                    setForm({ ...form, unidade_compra: compra, ...(sugestao ? { qtd_por_embalagem: sugestao } : {}) })
+                    setForm(sincronizarPreco({
+                      ...form,
+                      unidade_compra: compra,
+                      ...(compraFisica
+                        ? { qtd_por_embalagem: '1', emb_un: compra.toLowerCase() }
+                        : sugestao ? { qtd_por_embalagem: sugestao.qtd, emb_un: sugestao.un } : {}),
+                    }))
                   }
                 }}
               >
@@ -156,10 +207,6 @@ export function InsumoFormDialog({ open, onOpenChange, insumo, onSalvo }: Props)
             )}
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="ins-preco_compra">Preço de compra (R$)</Label>
-            <Input id="ins-preco_compra" inputMode="decimal" value={form.preco_compra} onChange={(e) => setForm({ ...form, preco_compra: e.target.value })} placeholder="0,00" />
-          </div>
-          <div className="space-y-1.5">
             <Label htmlFor="ins-unidade_uso">Unidade de uso</Label>
             <Select
               id="ins-unidade_uso"
@@ -167,20 +214,88 @@ export function InsumoFormDialog({ open, onOpenChange, insumo, onSalvo }: Props)
               onChange={(e) => {
                 const uso = e.target.value
                 const sugestao = CONVERSOES_QTD[form.unidade_compra]?.[uso]
-                setForm({ ...form, unidade_uso: uso, ...(sugestao ? { qtd_por_embalagem: sugestao } : {}) })
+                const precoUn = (FAMILIA_UN[uso] ?? [uso]).includes(form.preco_un) ? form.preco_un : uso
+                setForm(sincronizarPreco({ ...form, unidade_uso: uso, emb_un: uso, preco_un: precoUn, ...(sugestao ? { qtd_por_embalagem: sugestao.qtd, emb_un: sugestao.un } : {}) }))
               }}
             >
               {UNIDADES_USO.map((u) => <option key={u} value={u}>{u}</option>)}
             </Select>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="ins-qtd_por_embalagem">
-              Qtd. por embalagem ({form.unidade_uso}){qtdObrigatoria ? '' : ' (opcional)'}
-            </Label>
-            <Input id="ins-qtd_por_embalagem" inputMode="decimal" value={form.qtd_por_embalagem} onChange={(e) => setForm({ ...form, qtd_por_embalagem: e.target.value })} placeholder="1000" />
-            {qtdObrigatoria && !form.qtd_por_embalagem.trim() && (
-              <p className="text-xs text-slate-500">Obrigatória quando a unidade de compra difere da de uso.</p>
+            <Label htmlFor="ins-qtd_por_embalagem">Conteúdo da embalagem</Label>
+            <div className="flex gap-2">
+              <Input
+                id="ins-qtd_por_embalagem"
+                inputMode="decimal"
+                value={form.qtd_por_embalagem}
+                onChange={(e) => setForm(sincronizarPreco({ ...form, qtd_por_embalagem: e.target.value }))}
+                placeholder="5"
+              />
+              <Select
+                className="w-24 shrink-0"
+                value={form.emb_un}
+                onChange={(e) => {
+                  const nova = e.target.value
+                  // Mantém o número digitado; fora da família, a unidade de uso acompanha
+                  if (!(FAMILIA_UN[form.unidade_uso] ?? []).includes(nova)) {
+                    setForm(sincronizarPreco({ ...form, emb_un: nova, unidade_uso: nova }))
+                    return
+                  }
+                  setForm(sincronizarPreco({ ...form, emb_un: nova }))
+                }}
+              >
+                {['un', 'kg', 'g', 'l', 'ml'].map((u) => <option key={u} value={u}>{u}</option>)}
+              </Select>
+            </div>
+            <p className="text-xs text-slate-500">
+              {emFam && qtdBase === (convUnLocal(1, compraNorm(form), form.unidade_uso) ?? 1)
+                ? `Comprado por ${compraNorm(form)} — 1 ${compraNorm(form)} = ${fmtNum(qtdBase)} ${form.unidade_uso}.`
+                : `Quanto tem em 1 ${form.unidade_compra || 'un'} — ex.: pacote de 5 kg → 5 kg.`}
+              {custo > 0 ? ` → custo ${moeda(custo)}/${form.unidade_uso}` : ''}
+            </p>
+            {emFam && qtdBase > 0 && qtdBase !== (convUnLocal(1, compraNorm(form), form.unidade_uso) ?? 1) && (
+              <p className="text-xs text-amber-700">
+                A embalagem tem conteúdo — prefira unidade de compra do tipo (pct, saco, cx…) em vez de "{form.unidade_compra}".
+              </p>
             )}
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="ins-preco_emb">Preço da embalagem (R$)</Label>
+            <Input
+              id="ins-preco_emb"
+              inputMode="decimal"
+              value={form.preco_emb}
+              onChange={(e) => setForm(sincronizarPreco({ ...form, preco_emb: e.target.value, precoFonte: 'emb' }))}
+              placeholder="0,00"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="ins-preco_un">ou preço por unidade</Label>
+            <div className="flex gap-2">
+              <Input
+                id="ins-preco_un"
+                inputMode="decimal"
+                value={form.preco_un_val}
+                onChange={(e) => setForm(sincronizarPreco({ ...form, preco_un_val: e.target.value, precoFonte: 'un' }))}
+                placeholder="0,00"
+              />
+              <Select
+                className="w-20 shrink-0"
+                value={form.preco_un}
+                onChange={(e) => {
+                  const nova = e.target.value
+                  if (!(FAMILIA_UN[form.unidade_uso] ?? []).includes(nova)) {
+                    // preço por unidade fora da família: unidade de uso acompanha
+                    setForm(sincronizarPreco({ ...form, preco_un: nova, unidade_uso: nova }))
+                    return
+                  }
+                  mudarPrecoUn(nova)
+                }}
+              >
+                {['un', 'kg', 'g', 'l', 'ml'].map((u) => <option key={u} value={u}>/ {u}</option>)}
+              </Select>
+            </div>
+            {custo > 0 && <p className="text-xs text-slate-500">= {moeda(custo)}/{form.unidade_uso} de custo</p>}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="ins-fator_correcao">Fator de correção (FC)</Label>
@@ -197,10 +312,32 @@ export function InsumoFormDialog({ open, onOpenChange, insumo, onSalvo }: Props)
               {fornecedores?.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
             </Select>
           </div>
+          {insumo && (
+            <div className="col-span-2">
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={form.ativo}
+                  onChange={(e) => setForm({ ...form, ativo: e.target.checked })}
+                  className="h-4 w-4 rounded border-slate-300 accent-verde-700"
+                />
+                Ativo (desmarcar remove o insumo das listas de seleção)
+              </label>
+              <label className="mt-2 flex items-center gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={form.sem_custo}
+                  onChange={(e) => setForm({ ...form, sem_custo: e.target.checked })}
+                  className="h-4 w-4 rounded border-slate-300 accent-verde-700"
+                />
+                Sem custo (ex.: água, gelo — não marca o produto como "Dados incompletos")
+              </label>
+            </div>
+          )}
         </div>
         <DialogFooter>
           <Button variante="fantasma" onClick={() => onOpenChange(false)}>Cancelar</Button>
-          <Button variante="primario" onClick={() => salvar.mutate()} disabled={salvar.isPending || !form.nome.trim() || (qtdObrigatoria && !form.qtd_por_embalagem.trim())}>
+          <Button variante="primario" onClick={() => salvar.mutate()} disabled={salvar.isPending || !form.nome.trim() || !form.qtd_por_embalagem.trim()}>
             {salvar.isPending ? 'Salvando…' : 'Salvar'}
           </Button>
         </DialogFooter>

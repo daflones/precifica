@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { TrendingUp, Plus, Trash2, Star, Calculator } from 'lucide-react'
+import { TrendingUp, Plus, Trash2, Star, Calculator, Pencil } from 'lucide-react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts'
 import { supabase } from '@/lib/supabase'
 import { useRestaurante } from '@/hooks/useRestaurante'
@@ -15,7 +15,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
 import { EmptyState } from '@/components/ui/empty-state'
-import { moeda, numero, percentual, parseMoedaBR, erroAmigavel } from '@/lib/formatadores'
+import { moeda, numero, percentual, parseMoedaBR, erroAmigavel, mascaraMoeda } from '@/lib/formatadores'
 import type { Database } from '@/lib/database.types'
 
 type CenarioItem = Database['precifica']['Tables']['cenario_itens']['Row']
@@ -26,6 +26,8 @@ type Resumo = {
   receita: number | null; despesas_fixas: number | null; despesas_variaveis: number | null
   margem_contribuicao: number | null; cmv: number | null
   lucro_estimado: number | null; margem_liquida_pct: number | null; ponto_equilibrio: number | null
+  mc_ponderada: number | null; margem_seguranca_pct: number | null
+  receita_meta_lucro: number | null; receita_meta_min: number | null
 }
 
 export function ProjecaoPage() {
@@ -35,6 +37,7 @@ export function ProjecaoPage() {
   const [selecionado, setSelecionado] = useState<string | null>(null)
   const [form, setForm] = useState({ nome: '', observacao: '' })
   const [novoItem, setNovoItem] = useState({ produto_id: '', quantidade: '10', canal_id: '', preco_simulado: '' })
+  const [editPreco, setEditPreco] = useState<{ id: string; valor: string } | null>(null)
 
   const { data: resumos, isLoading } = useQuery({
     queryKey: ['cenarios-resumo', restaurante?.id],
@@ -52,6 +55,17 @@ export function ProjecaoPage() {
     queryFn: async (): Promise<Produto[]> => {
       const { data } = await supabase.from('produtos').select('*').eq('restaurante_id', restaurante!.id).eq('ativo', true).order('nome')
       return data ?? []
+    },
+  })
+
+  const { data: sugeridos } = useQuery({
+    queryKey: ['produtos-sugerido', restaurante?.id],
+    enabled: Boolean(restaurante?.id),
+    queryFn: async () => {
+      const { data } = await supabase.from('vw_produtos_precificacao' as never).select('produto_id, preco_sugerido').eq('restaurante_id', restaurante!.id) as unknown as { data: { produto_id: string; preco_sugerido: number | null }[] | null }
+      const map: Record<string, number> = {}
+      for (const r of data ?? []) if (r.preco_sugerido != null) map[r.produto_id] = r.preco_sugerido
+      return map
     },
   })
 
@@ -131,8 +145,21 @@ export function ProjecaoPage() {
     onError: (e) => toast.error(erroAmigavel(e)),
   })
 
+  const salvarPreco = useMutation({
+    mutationFn: async ({ id, valor }: { id: string; valor: string }) => {
+      const preco = valor.trim() ? parseMoedaBR(valor) : null
+      const { error } = await supabase.from('cenario_itens').update({ preco_simulado: preco }).eq('id', id)
+      if (error) throw error
+    },
+    onSuccess: () => { invalidar(); setEditPreco(null) },
+    onError: (e) => toast.error(erroAmigavel(e)),
+  })
+
   const resumoSel = resumos?.find((r) => r.cenario_id === selecionado)
   const nomeProduto = (pid: string) => produtos?.find((p) => p.id === pid)?.nome ?? '—'
+  const produtoPorId = (pid: string) => produtos?.find((p) => p.id === pid)
+  const precoEfetivo = (it: CenarioItem) =>
+    it.preco_simulado ?? produtoPorId(it.produto_id)?.preco_praticado ?? sugeridos?.[it.produto_id] ?? null
 
   return (
     <div className="space-y-6">
@@ -177,7 +204,15 @@ export function ProjecaoPage() {
                 <div className="flex justify-between"><span className="text-slate-500">Receita</span><span className="font-semibold">{moeda(r.receita)}</span></div>
                 <div className="flex justify-between"><span className="text-slate-500">Lucro estimado</span><span className={`font-semibold ${r.lucro_estimado && r.lucro_estimado >= 0 ? 'text-verde-700' : 'text-red-600'}`}>{moeda(r.lucro_estimado)}</span></div>
                 <div className="flex justify-between"><span className="text-slate-500">Margem líquida</span><span className="font-medium">{percentual(r.margem_liquida_pct)}</span></div>
-                <div className="flex justify-between"><span className="text-slate-500">Ponto de equilíbrio</span><span className="font-medium">{moeda(r.ponto_equilibrio)}</span></div>
+                <div className="flex justify-between"><span className="text-slate-500">Ponto de equilíbrio</span><span className="font-medium">{r.ponto_equilibrio != null ? moeda(r.ponto_equilibrio) : '—'}</span></div>
+                {r.margem_seguranca_pct != null && (
+                  <div className="flex justify-between"><span className="text-slate-500">Margem de segurança</span><span className={`font-medium ${r.margem_seguranca_pct < 20 ? 'text-red-600' : ''}`}>{percentual(r.margem_seguranca_pct)}</span></div>
+                )}
+                <div className="flex justify-between"><span className="text-slate-500">Receita p/ meta 20%</span><span className="font-medium">{r.receita_meta_lucro != null ? moeda(r.receita_meta_lucro) : 'meta inviável c/ este mix'}</span></div>
+                <div className="flex justify-between"><span className="text-slate-500">Receita p/ mínimo 12%</span><span className="font-medium">{r.receita_meta_min != null ? moeda(r.receita_meta_min) : 'meta inviável c/ este mix'}</span></div>
+                <p className="pt-1 text-[10px] leading-snug text-slate-400">
+                  Premissas: fixas {moeda(r.despesas_fixas)}/mês · MC ponderada {r.mc_ponderada != null ? percentual(r.mc_ponderada * 100) : '—'} — estimativa sobre o mix do cenário, não resultado contábil.
+                </p>
               </div>
             </GlassCard>
           ))}
@@ -207,7 +242,34 @@ export function ProjecaoPage() {
                       <TableCell className="font-medium">{nomeProduto(it.produto_id)}</TableCell>
                       <TableCell className="text-sm text-slate-500">{canais?.find((c) => c.id === it.canal_id)?.nome ?? 'Padrão'}</TableCell>
                       <TableCell>{numero(it.quantidade)}</TableCell>
-                      <TableCell>{it.preco_simulado ? moeda(it.preco_simulado) : '—'}</TableCell>
+                      <TableCell>
+                        {editPreco?.id === it.id ? (
+                          <Input
+                            className="h-8 w-32"
+                            inputMode="decimal"
+                            autoFocus
+                            value={editPreco.valor}
+                            onChange={(e) => setEditPreco({ id: it.id, valor: mascaraMoeda(e.target.value) })}
+                            onBlur={() => salvarPreco.mutate(editPreco)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') salvarPreco.mutate(editPreco)
+                              if (e.key === 'Escape') setEditPreco(null)
+                            }}
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            className="group inline-flex items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-slate-100"
+                            title={it.preco_simulado != null ? 'Preço simulado — clique para editar' : 'Preço atual do produto — clique para simular outro valor'}
+                            onClick={() => setEditPreco({ id: it.id, valor: precoEfetivo(it) != null ? moeda(precoEfetivo(it)!) : '' })}
+                          >
+                            <span className={it.preco_simulado != null ? 'font-medium text-amber-700' : 'text-slate-700'}>
+                              {precoEfetivo(it) != null ? moeda(precoEfetivo(it)!) : '—'}
+                            </span>
+                            <Pencil className="h-3 w-3 text-slate-400 group-hover:text-slate-600" />
+                          </button>
+                        )}
+                      </TableCell>
                       <TableCell className="text-right">
                         <Button variante="fantasma" tamanho="sm" onClick={() => removerItem.mutate(it.id)}><Trash2 className="h-4 w-4 text-red-600" /></Button>
                       </TableCell>
@@ -222,7 +284,14 @@ export function ProjecaoPage() {
             <div className="rounded-lg border border-dashed border-slate-300 p-4 space-y-3">
               <p className="text-sm font-medium text-slate-700">Adicionar produto</p>
               <div className="grid grid-cols-4 gap-3">
-                <Select value={novoItem.produto_id} onChange={(e) => setNovoItem({ ...novoItem, produto_id: e.target.value })}>
+                <Select
+                  value={novoItem.produto_id}
+                  onChange={(e) => {
+                    const p = produtoPorId(e.target.value)
+                    const preco = p?.preco_praticado ?? sugeridos?.[e.target.value]
+                    setNovoItem({ ...novoItem, produto_id: e.target.value, preco_simulado: preco != null ? moeda(preco) : '' })
+                  }}
+                >
                   <option value="">Produto…</option>
                   {produtos?.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
                 </Select>
@@ -231,7 +300,7 @@ export function ProjecaoPage() {
                   <option value="">Canal padrão</option>
                   {canais?.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
                 </Select>
-                <Input inputMode="decimal" placeholder="Preço (opcional)" value={novoItem.preco_simulado} onChange={(e) => setNovoItem({ ...novoItem, preco_simulado: e.target.value })} />
+                <Input inputMode="decimal" placeholder="Preço (opcional)" value={novoItem.preco_simulado} onChange={(e) => setNovoItem({ ...novoItem, preco_simulado: mascaraMoeda(e.target.value) })} />
               </div>
               <Button variante="primario" tamanho="sm" onClick={() => adicionarItem.mutate()} disabled={adicionarItem.isPending}>
                 <Plus className="h-4 w-4" /> Adicionar

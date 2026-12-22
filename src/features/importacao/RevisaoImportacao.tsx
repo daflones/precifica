@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -13,11 +13,12 @@ import { Button } from '@/components/ui/button'
 import { Input, Select, Textarea } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
+import { InsumoFormDialog } from '@/features/insumos/InsumoFormDialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Skeleton } from '@/components/ui/skeleton'
-import { moeda, numero, dataBR, parseNumeroBR, parseMoedaBR, erroAmigavel } from '@/lib/formatadores'
+import { moeda, numero, dataBR, parseNumeroBR, parseMoedaBR, erroAmigavel, capitalizar } from '@/lib/formatadores'
 import { SelectCategoria, useCategorias } from '@/components/SelectCategoria'
 import type { Database, Json } from '@/lib/database.types'
 
@@ -55,6 +56,15 @@ const ACOES = [
 
 const UNIDADES_USO = ['g', 'ml', 'un'] as const
 
+// Normaliza unidade_uso para o check do banco ('g','ml','un'): kg→g, l→ml;
+// 'null'/vazio/outras caem na unidade da linha e depois em 'un'
+const MAPA_UN_USO: Record<string, string> = { g: 'g', kg: 'g', ml: 'ml', l: 'ml', un: 'un' }
+function normUnUso(v: unknown, unidadeItem?: string | null): string {
+  return MAPA_UN_USO[String(v ?? '').toLowerCase()]
+    ?? MAPA_UN_USO[String(unidadeItem ?? '').toLowerCase()]
+    ?? 'un'
+}
+
 interface Edicao {
   descricao?: string
   quantidade?: string
@@ -65,6 +75,19 @@ interface Edicao {
   pre_preparo_id?: string | null
   acao?: string
   dados_novo_insumo?: Json | null
+  tipo_item?: string
+  outros_canais?: string[]
+}
+
+// §3.5 — classificação determinística de "outros custos" (embalagem/descartável)
+const RE_OUTRO_CUSTO = /embalag|sacola|talher|descart|caixa|pote d|copo d|guardanapo/i
+const RE_CANAL_DELIVERY = /delivery|ifood|entrega/i
+
+function categoriaOutroCusto(desc: string): string {
+  if (/talher|descart/i.test(desc)) return 'descartavel'
+  if (/brinde/i.test(desc)) return 'brinde'
+  if (/embalag|sacola|caixa|pote/i.test(desc)) return 'embalagem'
+  return 'outro'
 }
 
 interface CabecalhoFicha {
@@ -84,6 +107,12 @@ export function RevisaoImportacao() {
   const { id } = useParams<{ id: string }>()
   const [searchParams] = useSearchParams()
   const produtoDestino = searchParams.get('produto')
+  // Fila de revisão em lote: ?fila=id1,id2,id3 — confirmar/descartar avança p/ a próxima
+  const fila = (searchParams.get('fila') ?? '').split(',').filter(Boolean)
+  const posFila = fila.indexOf(id ?? '')
+  const proximaFilaUrl = posFila >= 0 && fila[posFila + 1]
+    ? `/importacoes/${fila[posFila + 1]}?fila=${fila.join(',')}`
+    : null
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { data: restaurante } = useRestaurante()
@@ -101,6 +130,7 @@ export function RevisaoImportacao() {
     nome: '', rendimento: '1', unidade_rendimento: 'g', modoTexto: false, fichaTexto: '',
   })
   const [ppItens, setPpItens] = useState<Array<{ tipo: 'insumo' | 'pre_preparo'; ref_id: string; quantidade: string }>>([])
+  const [novoInsumoIdx, setNovoInsumoIdx] = useState<number | null>(null)
   const [revisaoPP, setRevisaoPP] = useState<{
     filhaId: string
     linhas: Array<{ descricao: string; sugestao: string; quantidade: string; unidade: string; insumoSel: string }>
@@ -187,6 +217,108 @@ export function RevisaoImportacao() {
     },
   })
 
+  const { data: canaisOpts } = useQuery({
+    queryKey: ['canais-revisao', restaurante?.id],
+    enabled: Boolean(restaurante?.id) && Boolean(imp) && imp?.tipo === 'ficha_produto',
+    queryFn: async (): Promise<{ id: string; nome: string }[]> => {
+      const { data } = await supabase.from('canais_venda').select('id, nome').eq('restaurante_id', restaurante!.id).eq('ativo', true).order('nome')
+      return data ?? []
+    },
+  })
+
+  // Re-vínculo automático: itens sem insumo/pré-preparo buscam similaridade de novo
+  // (insumos criados depois da extração passam a ser encontrados — mesma regra, score ≥ 0,6)
+  const [rematchSeed, setRematchSeed] = useState(0)
+  const reVinculandoRef = useRef(false)
+
+  async function reVincularAutomatico() {
+    if (!(imp?.tipo === 'ficha_produto' || imp?.tipo === 'ficha_preparo') || !restaurante?.id) return
+    if (reVinculandoRef.current || !editavel || !(itens?.length)) return
+    // Re-avalia todas as linhas sem edição manual de vínculo nesta sessão —
+    // insumo e pré-preparo competem por score e vence o mais próximo.
+    const alvos = (itens ?? []).filter((it) => {
+      const e = edicoes[it.id] ?? {}
+      if ((e.acao ?? it.acao ?? 'vincular') === 'ignorar') return false
+      return e.insumo_id === undefined && e.pre_preparo_id === undefined
+    })
+    if (alvos.length === 0) return
+    const normS = (s: string | null | undefined) =>
+      (s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim()
+    reVinculandoRef.current = true
+    try {
+      let achou = 0
+      for (const it of alvos) {
+        const alvo = normS(it.descricao_original)
+        // descrição vazia: nenhum vínculo é match real (veio do includes('') do fallback) — limpa
+        if (!alvo) {
+          if (it.pre_preparo_id || it.insumo_id) setEd(it.id, { pre_preparo_id: null, insumo_id: null })
+          continue
+        }
+        const [{ data: sims }, { data: pps }] = await Promise.all([
+          supabase.rpc('buscar_insumos_similares', { p_restaurante: restaurante.id, p_texto: it.descricao_original, p_limite: 3 }),
+          supabase.rpc('buscar_preparos_similares', { p_restaurante: restaurante.id, p_texto: it.descricao_original, p_limite: 3 }),
+        ])
+        const ins = sims?.[0] as { insumo_id: string; score: number } | undefined
+        const pp = pps?.[0] as { pre_preparo_id: string; score: number } | undefined
+        const insOk = !!ins && ins.score >= 0.6
+        const ppOk = !!pp && pp.score >= 0.6
+        // pré-preparo ganha o empate; para desbancar um insumo já vinculado exige margem estrita
+        if (ppOk && insOk ? pp!.score >= ins!.score : ppOk) {
+          if (it.pre_preparo_id !== pp!.pre_preparo_id && (!it.insumo_id || pp!.score > ins!.score)) {
+            setEd(it.id, { pre_preparo_id: pp!.pre_preparo_id, insumo_id: null, acao: 'vincular' })
+            achou++
+          }
+        } else if (insOk && it.insumo_id !== ins!.insumo_id) {
+          setEd(it.id, { insumo_id: ins!.insumo_id, pre_preparo_id: null, acao: 'vincular' })
+          achou++
+        }
+      }
+      if (achou > 0) toast.success(`${achou} vínculo(s) sugerido(s) — revise antes de confirmar`)
+    } finally {
+      reVinculandoRef.current = false
+    }
+  }
+
+  useEffect(() => {
+    reVincularAutomatico()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [itens, rematchSeed])
+
+  // §3.5 — sugestão determinística: linhas de embalagem/descartável viram "outro custo"
+  // ("delivery" no texto sugere os canais de entrega — editável pelo usuário)
+  const sugestaoAplicada = useRef(false)
+  useEffect(() => {
+    if (sugestaoAplicada.current || imp?.tipo !== 'ficha_produto' || !editavel || !(itens?.length) || canaisOpts === undefined) return
+    sugestaoAplicada.current = true
+    const marcados = (itens ?? []).filter(
+      (it) => (it.tipo_item ?? 'ingrediente') === 'ingrediente' && RE_OUTRO_CUSTO.test(it.descricao_original ?? ''),
+    )
+    if (marcados.length === 0) return
+    setEdicoes((prev) => {
+      const prox = { ...prev }
+      for (const it of marcados) {
+        const sug = RE_CANAL_DELIVERY.test(it.descricao_original ?? '')
+          ? (canaisOpts ?? []).filter((c) => RE_CANAL_DELIVERY.test(c.nome)).map((c) => c.id)
+          : []
+        prox[it.id] = { ...prox[it.id], tipo_item: 'outro_custo', ...(sug.length ? { outros_canais: sug } : {}) }
+      }
+      return prox
+    })
+  }, [itens, imp, editavel, canaisOpts])
+
+  // confirmação bloqueada enquanto houver outro custo sem custo definido (§3.5)
+  const outrosIncompletos = useMemo(
+    () => (itens ?? []).filter((it) => {
+      const e = edicoes[it.id] ?? {}
+      const tipo = e.tipo_item ?? it.tipo_item ?? 'ingrediente'
+      if (tipo !== 'outro_custo' || (e.acao ?? it.acao ?? 'vincular') === 'ignorar') return false
+      const insumo = e.insumo_id !== undefined ? e.insumo_id : it.insumo_id
+      const valor = e.valor_unitario !== undefined ? parseMoedaBR(e.valor_unitario) : it.valor_unitario
+      return !insumo && !(valor != null && valor > 0)
+    }),
+    [itens, edicoes],
+  )
+
   const insumosFiltrados = useMemo(() => {
     const t = buscaInsumo.trim().toLowerCase()
     if (!t) return insumos ?? []
@@ -235,6 +367,8 @@ export function RevisaoImportacao() {
     if (e.pre_preparo_id !== undefined) p.pre_preparo_id = e.pre_preparo_id || null
     if (e.acao !== undefined) p.acao = e.acao
     if (e.dados_novo_insumo !== undefined) p.dados_novo_insumo = e.dados_novo_insumo
+    if (e.tipo_item !== undefined) p.tipo_item = e.tipo_item
+    if (e.outros_canais !== undefined) p.outros_canais = e.outros_canais
     return p
   }
 
@@ -261,7 +395,7 @@ export function RevisaoImportacao() {
   }
 
   const salvarRascunho = useMutation({
-    mutationFn: salvarEdicoes,
+    mutationFn: async () => { await salvarEdicoes(); await salvarCabecalho() },
     onSuccess: () => {
       setEdicoes({})
       invalidar()
@@ -275,7 +409,25 @@ export function RevisaoImportacao() {
       const { error } = await supabase.from('importacoes').update({ status: 'descartada' }).eq('id', id!)
       if (error) throw error
     },
-    onSuccess: () => { invalidar(); toast.success('Importação descartada') },
+    onSuccess: () => {
+      invalidar()
+      toast.success('Importação descartada')
+      if (proximaFilaUrl) navigate(proximaFilaUrl)
+    },
+    onError: (e) => toast.error(erroAmigavel(e)),
+  })
+
+  // Troca o destino da ficha (produto ↔ pré-preparo) — a RPC confirma conforme o tipo salvo
+  const mudarTipo = useMutation({
+    mutationFn: async (novo: 'ficha_produto' | 'ficha_preparo') => {
+      const { error } = await supabase.from('importacoes').update({ tipo: novo }).eq('id', id!)
+      if (error) throw error
+      return novo
+    },
+    onSuccess: (novo) => {
+      invalidar()
+      toast.success(novo === 'ficha_preparo' ? 'Destino alterado: ficha de pré-preparo' : 'Destino alterado: ficha de produto')
+    },
     onError: (e) => toast.error(erroAmigavel(e)),
   })
 
@@ -347,10 +499,74 @@ export function RevisaoImportacao() {
   }, [produtoDestino, produtoDestinoInfo, cabecalho, categoriasProduto])
   const cabCategoria = cabCategoriaId ?? cabCategoriaInicial
 
+  // Rendimento/unidade do pré-preparo — editáveis na revisão; undefined = usuário não mexeu
+  const [cabRend, setCabRend] = useState<string | undefined>(undefined)
+  const [cabUnRendimento, setCabUnRendimento] = useState<string | undefined>(undefined)
+  const cabRendimentoNum = cabRend !== undefined ? (parseNumeroBR(cabRend) || null) : (cabecalho?.rendimento ?? null)
+  // unidade_rendimento tem check ('g','ml','un') — a IA pode extrair valores inválidos ('q' etc.)
+  const cabUnidadeRend = MAPA_UN_USO[String(cabUnRendimento ?? cabecalho?.unidade_rendimento ?? '').toLowerCase()] ?? 'g'
+
+  async function salvarCabecalho(): Promise<void> {
+    if (imp?.tipo !== 'ficha_preparo' || (cabRend === undefined && cabUnRendimento === undefined)) return
+    const cab: Record<string, Json> = { ...(cabecalho ?? {}) }
+    cab.rendimento = cabRendimentoNum != null && cabRendimentoNum > 0 ? cabRendimentoNum : null
+    cab.unidade_rendimento = cabUnidadeRend
+    const { error } = await supabase.from('importacoes').update({ cabecalho: cab }).eq('id', id!)
+    if (error) throw error
+  }
+
+  // Para itens com ação "criar": se já existe insumo com o mesmo nome (criado por
+  // outra ficha do lote, por ex.), vincula em vez de criar duplicado. Também
+  // deduplica itens repetidos dentro da mesma importação. Retorna os vínculos.
+  async function deduplicarCriacoes(): Promise<{ mapa: Map<string, string>; criados: number }> {
+    const { data: insAtuais } = await supabase
+      .from('insumos').select('id, nome').eq('restaurante_id', restaurante!.id)
+    const norm = (s: string) => s.trim().toLowerCase()
+    const porNome = new Map((insAtuais ?? []).map((i) => [norm(i.nome), i.id]))
+    const mapa = new Map<string, string>()
+    let criados = 0
+    for (const it of itens ?? []) {
+      const e = edicoes[it.id] ?? {}
+      const acao = e.acao ?? it.acao ?? 'vincular'
+      if (acao !== 'criar' || (e.pre_preparo_id ?? it.pre_preparo_id)) continue
+      const dados = (e.dados_novo_insumo ?? it.dados_novo_insumo) as Record<string, unknown> | null
+      const nome = capitalizar(String(e.descricao ?? dados?.nome ?? it.descricao_original ?? ''))
+      if (!nome) continue
+      let insId = porNome.get(norm(nome)) ?? null
+      if (!insId) {
+        const unUso = normUnUso(dados?.unidade_uso, it.unidade)
+        const { data: novo, error } = await supabase.from('insumos').insert({
+          restaurante_id: restaurante!.id,
+          nome,
+          categoria_id: (dados?.categoria_id as string) || null,
+          unidade_compra: unUso,
+          unidade_uso: unUso,
+          qtd_por_embalagem: 1,
+          preco_compra: 0,
+          fator_correcao: dados?.fator_correcao ? Number(dados.fator_correcao) : 1,
+          ativo: true,
+        }).select('id').single()
+        if (error) throw error
+        insId = novo.id
+        porNome.set(norm(nome), novo.id)
+        criados++
+      }
+      const { error: errUp } = await supabase.from('importacao_itens')
+        .update({ acao: 'vincular', insumo_id: insId, dados_novo_insumo: null, descricao_original: nome })
+        .eq('id', it.id)
+      if (errUp) throw errUp
+      mapa.set(it.id, insId)
+    }
+    return { mapa, criados }
+  }
+
   const confirmar = useMutation({
     mutationFn: async () => {
       await salvarEdicoes()
       const vincularAoProduto = Boolean(produtoDestino) && imp!.tipo === 'ficha_produto'
+      // Deduplica insumos a criar antes de gravar (fichas apenas — em nota fiscal
+      // a RPC cuida da criação porque ela também lança preço e histórico)
+      const dedup = imp!.tipo !== 'nota_fiscal' ? await deduplicarCriacoes() : { mapa: new Map<string, string>(), criados: 0 }
       if (!vincularAoProduto) {
         if (imp!.tipo !== 'nota_fiscal') {
           const cab: Record<string, Json> = { ...(cabecalho ?? {}) }
@@ -358,15 +574,47 @@ export function RevisaoImportacao() {
             cab.categoria_id = cabCategoria || null
             cab.categoria = null
           }
+          if (typeof cab.nome === 'string' && cab.nome.trim()) cab.nome = capitalizar(cab.nome)
+          if (imp!.tipo === 'ficha_preparo') {
+            cab.rendimento = cabRendimentoNum
+            cab.unidade_rendimento = cabUnidadeRend
+          } else {
+            // Produto: rendimento é sempre 1 unidade
+            cab.rendimento = 1
+            cab.unidade_rendimento = 'un'
+          }
           // A IA às vezes extrai rendimento 0 — a RPC exige > 0, então zera p/ cair no default 1
           if (typeof cab.rendimento !== 'number' || !(cab.rendimento > 0)) cab.rendimento = null
           await supabase.from('importacoes').update({ cabecalho: cab }).eq('id', id!)
+        } else {
+          // Em nota fiscal a RPC cria os insumos com dados_novo_insumo.nome/descricao —
+          // normaliza a capitalização nos itens antes de confirmar
+          for (const it of itens ?? []) {
+            const e = edicoes[it.id] ?? {}
+            if ((e.acao ?? it.acao ?? 'vincular') !== 'criar') continue
+            const dados = (e.dados_novo_insumo ?? it.dados_novo_insumo) as Record<string, unknown> | null
+            const nomeCap = capitalizar(String(e.descricao ?? dados?.nome ?? it.descricao_original ?? ''))
+            if (!nomeCap) continue
+            await supabase.from('importacao_itens').update({
+              descricao_original: nomeCap,
+              dados_novo_insumo: { ...(dados ?? {}), nome: nomeCap },
+            }).eq('id', it.id)
+          }
         }
         const { data, error } = imp!.tipo === 'nota_fiscal'
           ? await supabase.rpc('confirmar_importacao_nota', { p_importacao_id: id! })
           : await supabase.rpc('confirmar_importacao_ficha', { p_importacao_id: id! })
         if (error) throw error
-        return { ...(data as Record<string, unknown> | null), _destino: null as string | null } as Record<string, unknown> & { _destino: string | null }
+        // Ficha importada via aba Drinks/Bebidas: marca o produto criado com o tipo pedido
+        const novoId = (data as Record<string, unknown> | null)?.id as string | undefined
+        if (imp!.tipo === 'ficha_produto' && imp!.tipo_produto && novoId) {
+          const { error: errTipo } = await supabase.from('produtos').update({ tipo: imp!.tipo_produto }).eq('id', novoId)
+          if (errTipo) throw errTipo
+        }
+        const criadosRpc = typeof (data as Record<string, unknown> | null)?.insumos_criados === 'number'
+          ? (data as Record<string, unknown>).insumos_criados as number
+          : 0
+        return { ...(data as Record<string, unknown> | null), insumos_criados: criadosRpc + dedup.criados, _destino: null as string | null } as Record<string, unknown> & { _destino: string | null }
       }
 
       // Vincula a ficha importada a um produto já existente: cria insumos novos,
@@ -382,21 +630,19 @@ export function RevisaoImportacao() {
 
       for (const it of itens ?? []) {
         const e = edicoes[it.id] ?? {}
-        const acao = e.acao ?? it.acao ?? 'vincular'
+        const acao = dedup.mapa.has(it.id) ? 'vincular' : (e.acao ?? it.acao ?? 'vincular')
         if (acao === 'ignorar') continue
-        let insumoId: string | null = e.insumo_id !== undefined ? e.insumo_id : it.insumo_id
+        let insumoId: string | null = (e.insumo_id !== undefined ? e.insumo_id : it.insumo_id) ?? dedup.mapa.get(it.id) ?? null
         const ppId: string | null = e.pre_preparo_id !== undefined ? e.pre_preparo_id : it.pre_preparo_id
 
         if (acao === 'criar' && !ppId) {
           const dados = (e.dados_novo_insumo ?? it.dados_novo_insumo) as Record<string, unknown> | null
-          const unUso = (dados?.unidade_uso as string)
-            || ({ kg: 'g', g: 'g', l: 'ml', ml: 'ml' } as Record<string, string>)[(it.unidade ?? '').toLowerCase()]
-            || 'un'
+          const unUso = normUnUso(dados?.unidade_uso, it.unidade)
           const { data: novoIns, error: errIns } = await supabase
             .from('insumos')
             .insert({
               restaurante_id: restaurante!.id,
-              nome: String(dados?.nome ?? it.descricao_original ?? 'Insumo').trim(),
+              nome: capitalizar(String(dados?.nome ?? it.descricao_original ?? 'Insumo')),
               categoria_id: (dados?.categoria_id as string) || null,
               unidade_compra: unUso,
               unidade_uso: unUso,
@@ -411,6 +657,30 @@ export function RevisaoImportacao() {
           insumoId = novoIns.id
           mapaUn.set(novoIns.id, novoIns.unidade_uso)
           criados++
+        }
+
+        const tipoItem = e.tipo_item ?? it.tipo_item ?? 'ingrediente'
+        if (tipoItem === 'outro_custo') {
+          const valorOc = e.valor_unitario !== undefined ? parseMoedaBR(e.valor_unitario) : (it.valor_unitario ?? 0)
+          if (!insumoId && !(valorOc > 0)) throw new Error(`Outro custo sem custo definido: ${it.descricao_original}`)
+          const { data: oc, error: eOc } = await supabase.from('produto_outros_custos').insert({
+            restaurante_id: restaurante!.id,
+            produto_id: produtoDestino!,
+            nome: capitalizar(String(e.descricao ?? it.descricao_original ?? 'Outro custo')),
+            categoria: categoriaOutroCusto(String(e.descricao ?? it.descricao_original ?? '')),
+            insumo_id: insumoId,
+            quantidade: insumoId ? (e.quantidade !== undefined ? parseNumeroBR(e.quantidade) : (it.quantidade ?? 1)) : null,
+            valor_unitario: insumoId ? null : valorOc,
+          }).select('id').single()
+          if (eOc) throw eOc
+          const canaisOc = e.outros_canais ?? it.outros_canais ?? []
+          if (canaisOc.length > 0) {
+            const { error: eC } = await supabase.from('produto_outros_custos_canais')
+              .insert(canaisOc.map((canal_id) => ({ outro_custo_id: oc.id, canal_id })))
+            if (eC) throw eC
+          }
+          inseridos++
+          continue
         }
 
         if (!insumoId && !ppId) continue
@@ -449,7 +719,7 @@ export function RevisaoImportacao() {
         .update({ status: 'confirmada', confirmado_em: new Date().toISOString(), resultado_id: produtoDestino })
         .eq('id', id!)
       if (errImp) throw errImp
-      return { itens: inseridos, insumos_criados: criados, _destino: produtoDestino } as Record<string, unknown> & { _destino: string | null }
+      return { itens: inseridos, insumos_criados: criados + dedup.criados, _destino: produtoDestino } as Record<string, unknown> & { _destino: string | null }
     },
     onSuccess: (data) => {
       setEdicoes({})
@@ -459,7 +729,7 @@ export function RevisaoImportacao() {
       if (typeof data?.insumos_atualizados === 'number') partes.push(`${data.insumos_atualizados} atualizado(s)`)
       if (typeof data?.itens === 'number') partes.push(`${data.itens} item(ns) na ficha`)
       toast.success(`Importação confirmada${partes.length ? ` — ${partes.join(', ')}` : ''}`)
-      navigate(data?._destino ? `/produtos/${data._destino}` : '/importacoes')
+      navigate(data?._destino ? `/produtos/${data._destino}` : (proximaFilaUrl ?? '/importacoes'))
     },
     onError: (e) => toast.error(erroAmigavel(e)),
   })
@@ -471,7 +741,7 @@ export function RevisaoImportacao() {
         .from('insumos')
         .insert({
           restaurante_id: restaurante.id,
-          nome: formInsumo.nome.trim(),
+          nome: capitalizar(formInsumo.nome),
           unidade_compra: formInsumo.unidade_compra.trim() || 'un',
           unidade_uso: formInsumo.unidade_uso,
           qtd_por_embalagem: parseNumeroBR(formInsumo.qtd_por_embalagem) || 1,
@@ -495,6 +765,8 @@ export function RevisaoImportacao() {
       }
       queryClient.invalidateQueries({ queryKey: ['insumos-opcoes'] })
       queryClient.invalidateQueries({ queryKey: ['insumos'] })
+      // re-busca vínculos: outros itens sem match podem agora encontrar o novo insumo
+      setTimeout(() => setRematchSeed((s) => s + 1), 300)
       toast.success('Insumo criado e vinculado à linha')
       setNovoItem(null)
     },
@@ -510,7 +782,7 @@ export function RevisaoImportacao() {
         .from('pre_preparos')
         .insert({
           restaurante_id: rid,
-          nome: formPP.nome.trim(),
+          nome: capitalizar(formPP.nome),
           rendimento_qtd: parseNumeroBR(formPP.rendimento) || 1,
           unidade_rendimento: formPP.unidade_rendimento,
           ativo: true,
@@ -547,6 +819,8 @@ export function RevisaoImportacao() {
       queryClient.invalidateQueries({ queryKey: ['pre_preparos'] })
       queryClient.invalidateQueries({ queryKey: ['insumos-opcoes'] })
       queryClient.invalidateQueries({ queryKey: ['importacoes'] })
+      // re-busca vínculos: outras linhas podem agora casar com o novo pré-preparo
+      setTimeout(() => setRematchSeed((s) => s + 1), 300)
       toast.success('Pré-preparo criado e vinculado à linha')
       setNovoItem(null)
     },
@@ -589,7 +863,7 @@ export function RevisaoImportacao() {
       const cab = (filha.cabecalho ?? null) as CabecalhoFicha | null
       setFormPP((f) => ({
         ...f,
-        nome: ppNomeEditado ? f.nome : (cab?.nome?.trim() || f.nome),
+        nome: ppNomeEditado ? f.nome : (cab?.nome?.trim() ? capitalizar(cab.nome) : f.nome),
         rendimento: f.rendimento !== '1' || !cab?.rendimento ? f.rendimento : (numStr(cab.rendimento) || f.rendimento),
         unidade_rendimento: UNIDADES_USO.includes(String(cab?.unidade_rendimento ?? '') as (typeof UNIDADES_USO)[number])
           ? String(cab!.unidade_rendimento)
@@ -628,7 +902,7 @@ export function RevisaoImportacao() {
         .from('pre_preparos')
         .insert({
           restaurante_id: rid,
-          nome: formPP.nome.trim(),
+          nome: capitalizar(formPP.nome),
           rendimento_qtd: parseNumeroBR(formPP.rendimento) || 1,
           unidade_rendimento: formPP.unidade_rendimento,
           ativo: true,
@@ -639,16 +913,18 @@ export function RevisaoImportacao() {
 
       try {
         const mapaUn = new Map<string, string>((insumos ?? []).map((i) => [i.id, i.unidade_uso]))
+        const norm = (s: string) => s.trim().toLowerCase()
+        const porNome = new Map((insumos ?? []).map((i) => [norm(i.nome), i.id]))
         let ordem = 0
         for (const l of revisaoPP.linhas) {
-          let insumoId = l.insumoSel === '__criar__' ? null : l.insumoSel
+          let insumoId = l.insumoSel === '__criar__' ? (porNome.get(norm(l.sugestao || l.descricao)) ?? null) : l.insumoSel
           if (!insumoId) {
             const unUso = ({ kg: 'g', g: 'g', l: 'ml', ml: 'ml' } as Record<string, string>)[l.unidade.toLowerCase()] || 'un'
             const { data: novoIns, error: errIns } = await supabase
               .from('insumos')
               .insert({
                 restaurante_id: rid,
-                nome: (l.sugestao || l.descricao).trim(),
+                nome: capitalizar(l.sugestao || l.descricao),
                 unidade_compra: unUso,
                 unidade_uso: unUso,
                 qtd_por_embalagem: 1,
@@ -661,6 +937,7 @@ export function RevisaoImportacao() {
             if (errIns) throw errIns
             insumoId = novoIns.id
             mapaUn.set(novoIns.id, novoIns.unidade_uso)
+            porNome.set(norm(l.sugestao || l.descricao), novoIns.id)
           }
 
           const un = mapaUn.get(insumoId)
@@ -793,6 +1070,9 @@ export function RevisaoImportacao() {
                 {status === 'processando' && <Loader2 className="h-3 w-3 animate-spin" />}
                 {st.label}
               </Badge>
+              {posFila >= 0 && (
+                <Badge tom="azul">Ficha {posFila + 1} de {fila.length}</Badge>
+              )}
             </div>
             <p className="mt-1 text-sm text-slate-500">
               {TIPOS[imp.tipo] ?? imp.tipo} · {dataBR(imp.criado_em)}
@@ -800,8 +1080,15 @@ export function RevisaoImportacao() {
             </p>
           </div>
         </div>
-        {editavel && (
+        {(editavel || proximaFilaUrl) && (
           <div className="flex flex-wrap items-center gap-2">
+            {proximaFilaUrl && (
+              <Button variante="contorno" tamanho="sm" onClick={() => navigate(proximaFilaUrl)}>
+                Próxima →
+              </Button>
+            )}
+            {editavel && (
+            <>
             <Button variante="contorno" tamanho="sm" onClick={() => salvarRascunho.mutate()} disabled={salvarRascunho.isPending}>
               {salvarRascunho.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
               Salvar rascunho
@@ -815,10 +1102,19 @@ export function RevisaoImportacao() {
               {descartar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
               Descartar
             </Button>
-            <Button variante="primario" tamanho="sm" onClick={() => confirmar.mutate()} disabled={confirmar.isPending || !temItensValidos}>
+            <Button variante="primario" tamanho="sm" onClick={() => confirmar.mutate()} disabled={confirmar.isPending || !temItensValidos || outrosIncompletos.length > 0}
+              title={outrosIncompletos.length > 0 ? `Outro custo sem custo definido: ${outrosIncompletos.map((i) => i.descricao_original).join(', ')}` : undefined}>
               {confirmar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
               Confirmar
             </Button>
+            {outrosIncompletos.length > 0 && (
+              <p className="basis-full text-[11px] text-ambar-700">
+                <AlertTriangle className="mr-1 inline h-3 w-3" />
+                {outrosIncompletos.length} outro(s) custo(s) sem custo — vincule insumo ou informe valor antes de confirmar.
+              </p>
+            )}
+            </>
+            )}
           </div>
         )}
       </div>
@@ -855,7 +1151,25 @@ export function RevisaoImportacao() {
               </div>
             </dl>
           ) : (
-            <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+              <div>
+                <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Destino</dt>
+                <dd className="mt-1">
+                  {editavel && !produtoDestino ? (
+                    <Select
+                      className="h-8 py-0 text-sm"
+                      value={imp.tipo}
+                      onChange={(e) => mudarTipo.mutate(e.target.value as 'ficha_produto' | 'ficha_preparo')}
+                      disabled={mudarTipo.isPending}
+                    >
+                      <option value="ficha_produto">Produto</option>
+                      <option value="ficha_preparo">Pré-preparo</option>
+                    </Select>
+                  ) : (
+                    <span className="text-sm font-medium text-verde-950">{TIPOS[imp.tipo] ?? imp.tipo}</span>
+                  )}
+                </dd>
+              </div>
               <div>
                 <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Nome</dt>
                 <dd className="mt-1 text-sm font-medium text-verde-950">
@@ -872,13 +1186,36 @@ export function RevisaoImportacao() {
               </div>
               <div>
                 <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Rendimento</dt>
-                <dd className="mt-1 text-sm font-medium text-verde-950">
-                  {cabecalho?.rendimento != null ? `${numero(cabecalho.rendimento)} ${cabecalho.unidade_rendimento ?? ''}`.trim() : '—'}
+                <dd className="mt-1">
+                  {imp.tipo === 'ficha_produto' ? (
+                    <span className="text-sm font-medium text-verde-950">1 un</span>
+                  ) : imp.tipo === 'ficha_preparo' && editavel ? (
+                    <Input
+                      inputMode="decimal"
+                      value={cabRend ?? numStr(cabecalho?.rendimento)}
+                      onChange={(e) => setCabRend(e.target.value)}
+                      placeholder="ex.: 2.000"
+                    />
+                  ) : (
+                    <span className="text-sm font-medium text-verde-950">
+                      {cabecalho?.rendimento != null ? `${numero(cabecalho.rendimento)} ${cabecalho.unidade_rendimento ?? ''}`.trim() : '—'}
+                    </span>
+                  )}
                 </dd>
               </div>
               <div>
                 <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Unidade de rendimento</dt>
-                <dd className="mt-1 text-sm font-medium text-verde-950">{cabecalho?.unidade_rendimento ?? '—'}</dd>
+                <dd className="mt-1">
+                  {imp.tipo === 'ficha_produto' ? (
+                    <span className="text-sm font-medium text-verde-950">un</span>
+                  ) : imp.tipo === 'ficha_preparo' && editavel ? (
+                    <Select value={cabUnidadeRend ?? 'g'} onChange={(e) => setCabUnRendimento(e.target.value)}>
+                      {UNIDADES_USO.map((u) => <option key={u} value={u}>{u}</option>)}
+                    </Select>
+                  ) : (
+                    <span className="text-sm font-medium text-verde-950">{cabecalho?.unidade_rendimento ?? '—'}</span>
+                  )}
+                </dd>
               </div>
             </dl>
           )}
@@ -959,14 +1296,14 @@ export function RevisaoImportacao() {
                     <TableHeader>
                       <TableRow>
                         <TableHead>Descrição original</TableHead>
-                        {!ehFicha && <TableHead className="w-[14%]">Código forn.</TableHead>}
-                        <TableHead className="w-[11%]">Qtd</TableHead>
-                        {!ehFicha && <TableHead className="w-[12%]">Valor unit.</TableHead>}
-                        {imp.tipo === 'nota_fiscal' && <TableHead className="w-[10%]">Qtd/emb.</TableHead>}
-                        <TableHead className="w-[22%]">Vínculo</TableHead>
+                        {!ehFicha && <TableHead className="w-[9%]">Código forn.</TableHead>}
+                        <TableHead className="w-44">Qtd</TableHead>
+                        {!ehFicha && <TableHead className="w-[10%]">Valor unit.</TableHead>}
+                        {imp.tipo === 'nota_fiscal' && <TableHead className="w-[8%]">Qtd/emb.</TableHead>}
+                        <TableHead className="w-[20%]">Vínculo</TableHead>
                         {ehFicha && <TableHead className="w-[18%]">Pré-preparo</TableHead>}
-                        <TableHead className="w-[12%]">Ação</TableHead>
-                        {editavel && <TableHead className="w-[9%] text-right">Ações</TableHead>}
+                        <TableHead className="w-[11%]">Ação</TableHead>
+                        {editavel && <TableHead className="w-[8%] text-right">Ações</TableHead>}
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -977,42 +1314,111 @@ export function RevisaoImportacao() {
                         return (
                           <TableRow key={item.id} className={acaoAtual === 'ignorar' ? 'opacity-50' : undefined}>
                             <TableCell>
-                              <div className="flex items-center gap-1.5">
-                                {editavel ? (
-                                  <Input
-                                    className="h-8 w-full min-w-0 py-0 text-sm"
-                                    placeholder="Nome do item…"
-                                    value={e.descricao ?? item.descricao_original}
-                                    onChange={(ev) => setEd(item.id, { descricao: ev.target.value })}
-                                  />
-                                ) : (
-                                  <span className="truncate font-medium text-verde-950">{item.descricao_original}</span>
-                                )}
-                                <Badge tom={linha.tom}>{linha.label}</Badge>
-                              </div>
-                              {typeof (item.dados_novo_insumo as any)?.nome === 'string' && item.status_linha === 'novo' && e.descricao === undefined && (
-                                <div className="truncate text-xs text-slate-400">sugestão: {(item.dados_novo_insumo as any).nome}</div>
-                              )}
+                              {(() => {
+                                const nomeInsumo = typeof (item.dados_novo_insumo as any)?.nome === 'string'
+                                  ? String((item.dados_novo_insumo as any).nome) : null
+                                const nomeExibido = e.descricao ?? (nomeInsumo ?? item.descricao_original)
+                                const difere = item.descricao_original && item.descricao_original !== nomeExibido
+                                return (
+                                  <>
+                                    {editavel ? (
+                                      <Input
+                                        className="h-8 w-full min-w-0 py-0 text-sm"
+                                        placeholder="Nome do item…"
+                                        value={nomeExibido}
+                                        title={item.descricao_original ?? undefined}
+                                        onChange={(ev) => setEd(item.id, {
+                                          descricao: ev.target.value,
+                                          // mantém dados_novo_insumo.nome em sincronia — a RPC prefere ele na criação
+                                          dados_novo_insumo: {
+                                            ...((e.dados_novo_insumo ?? item.dados_novo_insumo ?? {}) as Record<string, unknown>),
+                                            nome: ev.target.value.trim() || null,
+                                          },
+                                        })}
+                                      />
+                                    ) : (
+                                      <span className="block truncate font-medium text-verde-950">{nomeExibido}</span>
+                                    )}
+                                    <div className="mt-1 flex items-center gap-1.5">
+                                      <Badge tom={linha.tom}>{linha.label}</Badge>
+                                      {difere && (
+                                        <span className="truncate text-xs text-slate-400" title={item.descricao_original ?? undefined}>
+                                          nota: {item.descricao_original}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {imp?.tipo === 'ficha_produto' && editavel && acaoAtual !== 'ignorar' && (() => {
+                                      const tipoAtual = e.tipo_item ?? item.tipo_item ?? 'ingrediente'
+                                      const canaisAtuais = e.outros_canais ?? item.outros_canais ?? []
+                                      return (
+                                        <div className="mt-1 space-y-1">
+                                          <button
+                                            type="button"
+                                            className={`rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 transition ${
+                                              tipoAtual === 'outro_custo'
+                                                ? 'bg-ambar-100 text-ambar-800 ring-ambar-300'
+                                                : 'bg-white/50 text-slate-500 ring-slate-200 hover:bg-white'
+                                            }`}
+                                            title="Custo direto não-ingrediente (embalagem, descartável…) — sai da ficha e aplica-se por canal"
+                                            onClick={() => setEd(item.id, { tipo_item: tipoAtual === 'outro_custo' ? 'ingrediente' : 'outro_custo' })}
+                                          >
+                                            {tipoAtual === 'outro_custo' ? '✓ Outro custo' : 'Ingrediente'}
+                                          </button>
+                                          {tipoAtual === 'outro_custo' && (
+                                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-ambar-50/60 px-2 py-1.5 ring-1 ring-ambar-200/50">
+                                              <span className="text-[10px] text-slate-500">canais (nenhum = todos):</span>
+                                              {(canaisOpts ?? []).map((c) => (
+                                                <label key={c.id} className="flex items-center gap-1 text-[11px] text-slate-600">
+                                                  <input
+                                                    type="checkbox"
+                                                    checked={canaisAtuais.includes(c.id)}
+                                                    onChange={(ev) => setEd(item.id, {
+                                                      outros_canais: ev.target.checked
+                                                        ? [...canaisAtuais, c.id]
+                                                        : canaisAtuais.filter((x) => x !== c.id),
+                                                    })}
+                                                  />
+                                                  {c.nome}
+                                                </label>
+                                              ))}
+                                              <label className="flex items-center gap-1 text-[11px] text-slate-600">
+                                                R$/unid.:
+                                                <Input
+                                                  className="h-6 w-16 px-1 py-0 text-[11px]"
+                                                  inputMode="decimal"
+                                                  placeholder="0,00"
+                                                  value={e.valor_unitario ?? numStr(item.valor_unitario)}
+                                                  onChange={(ev) => setEd(item.id, { valor_unitario: ev.target.value })}
+                                                />
+                                              </label>
+                                            </div>
+                                          )}
+                                        </div>
+                                      )
+                                    })()}
+                                  </>
+                                )
+                              })()}
                             </TableCell>
                             {!ehFicha && <TableCell className="truncate text-sm text-slate-500">{item.codigo_fornecedor ?? '—'}</TableCell>}
                             <TableCell>
                               <div className="flex items-center gap-1">
                                 {editavel ? (
                                   <Input
-                                    className="h-8 w-full min-w-0 max-w-20 py-0 text-sm"
+                                    className="h-8 w-20 shrink-0 py-0 text-sm"
                                     inputMode="decimal"
                                     value={e.quantidade ?? numStr(item.quantidade)}
                                     onChange={(ev) => setEd(item.id, { quantidade: ev.target.value })}
                                   />
                                 ) : numero(item.quantidade)}
-                                {editavel && item.unidade == null ? (
+                                {editavel ? (
                                   <Select
-                                    className="h-8 w-16 min-w-0 py-0 text-xs"
-                                    value={e.unidade ?? ''}
+                                    className="h-8 w-[4.5rem] shrink-0 py-0 pl-2 pr-1 text-xs"
+                                    value={e.unidade ?? item.unidade ?? ''}
                                     onChange={(ev) => setEd(item.id, { unidade: ev.target.value })}
                                   >
                                     <option value="">—</option>
-                                    {['un', 'g', 'kg', 'ml', 'l', 'cx', 'pct', 'fardo'].map((u) => <option key={u} value={u}>{u}</option>)}
+                                    {['un', 'g', 'kg', 'ml', 'l', 'cx', 'pct', 'fardo', 'folhas'].map((u) => <option key={u} value={u}>{u}</option>)}
                                   </Select>
                                 ) : (
                                   <span className="whitespace-nowrap text-xs text-slate-500">{item.unidade ?? ''}</span>
@@ -1050,17 +1456,23 @@ export function RevisaoImportacao() {
                                   className="h-8 w-full min-w-0 py-0 text-sm"
                                   value={e.insumo_id !== undefined ? (e.insumo_id ?? '') : (item.insumo_id ?? '')}
                                   disabled={acaoAtual === 'ignorar'}
-                                  onChange={(ev) =>
+                                  onChange={(ev) => {
+                                    if (ev.target.value === '__novo__') {
+                                      abrirCriar(item, 'insumo')
+                                      return
+                                    }
                                     setEd(item.id, {
                                       insumo_id: ev.target.value,
-                                      ...(ev.target.value ? { pre_preparo_id: null } : {}),
+                                      // escolher um insumo já implica ação "vincular"
+                                      ...(ev.target.value ? { acao: 'vincular', pre_preparo_id: null } : {}),
                                     })
-                                  }
+                                  }}
                                 >
                                   <option value="">— Selecione —</option>
                                   {insumosFiltrados.map((i) => (
                                     <option key={i.id} value={i.id}>{i.nome} ({i.unidade_uso})</option>
                                   ))}
+                                  <option value="__novo__">+ Criar novo insumo…</option>
                                 </Select>
                               ) : (
                                 <span className="text-sm">
@@ -1082,7 +1494,8 @@ export function RevisaoImportacao() {
                                       }
                                       setEd(item.id, {
                                         pre_preparo_id: ev.target.value,
-                                        ...(ev.target.value ? { insumo_id: null } : {}),
+                                        // escolher um pré-preparo já implica ação "vincular"
+                                        ...(ev.target.value ? { acao: 'vincular', insumo_id: null } : {}),
                                       })
                                     }}
                                   >
@@ -1104,7 +1517,11 @@ export function RevisaoImportacao() {
                                 <Select
                                   className="h-8 w-full min-w-0 py-0 text-sm"
                                   value={acaoAtual}
-                                  onChange={(ev) => setEd(item.id, { acao: ev.target.value })}
+                                  onChange={(ev) => setEd(item.id, {
+                                    acao: ev.target.value,
+                                    // "criar" descarta o vínculo escolhido
+                                    ...(ev.target.value === 'criar' ? { insumo_id: null, pre_preparo_id: null } : {}),
+                                  })}
                                 >
                                   {ACOES.map((a) => <option key={a.valor} value={a.valor}>{a.label}</option>)}
                                 </Select>
@@ -1310,9 +1727,16 @@ export function RevisaoImportacao() {
                         <Select
                           className="h-9 min-w-0 flex-1 py-0"
                           value={l.ref_id}
-                          onChange={(e) => setPpItens(ppItens.map((r, i) => i === idx ? { ...r, ref_id: e.target.value } : r))}
+                          onChange={(e) => {
+                            if (e.target.value === '__novo_insumo__') {
+                              setNovoInsumoIdx(idx)
+                              return
+                            }
+                            setPpItens(ppItens.map((r, i) => i === idx ? { ...r, ref_id: e.target.value } : r))
+                          }}
                         >
                           <option value="">Selecione…</option>
+                          {l.tipo === 'insumo' && <option value="__novo_insumo__">+ Criar novo insumo…</option>}
                           {opcoes.map((o) => <option key={o.id} value={o.id}>{o.nome}</option>)}
                         </Select>
                         <Input
@@ -1416,6 +1840,18 @@ export function RevisaoImportacao() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <InsumoFormDialog
+        open={novoInsumoIdx !== null}
+        onOpenChange={(open) => { if (!open) setNovoInsumoIdx(null) }}
+        onSalvo={(id) => {
+          if (novoInsumoIdx !== null) {
+            setPpItens(ppItens.map((r, i) => i === novoInsumoIdx ? { ...r, ref_id: id } : r))
+          }
+          setNovoInsumoIdx(null)
+          setRematchSeed((s) => s + 1)
+        }}
+      />
     </div>
   )
 }

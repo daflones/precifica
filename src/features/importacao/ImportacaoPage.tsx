@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { FileUp, Upload, FileText, Image as ImageIcon, FileCode, Loader2, Inbox } from 'lucide-react'
@@ -10,13 +10,13 @@ import { GlassCard } from '@/components/glass'
 import { DropZone } from '@/components/glass/DropZone'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import { Select } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
 import { EmptyState } from '@/components/ui/empty-state'
 import { tempoRelativo, erroAmigavel } from '@/lib/formatadores'
+import { formatoParaArquivo, enviarImportacao } from '@/features/importacao/enviarImportacao'
 import type { Database } from '@/lib/database.types'
 
 type Importacao = Database['precifica']['Tables']['importacoes']['Row']
@@ -37,12 +37,9 @@ const STATUS: Record<string, { label: string; tom: 'verde' | 'ambar' | 'vermelho
 
 export function ImportacaoPage() {
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
   const queryClient = useQueryClient()
   const { data: restaurante } = useRestaurante()
   const [dialogOpen, setDialogOpen] = useState(false)
-  const tipoInicial = TIPOS.some((t) => t.valor === searchParams.get('tipo')) ? searchParams.get('tipo')! : 'nota_fiscal'
-  const [tipo, setTipo] = useState<string>(tipoInicial)
   const [formato, setFormato] = useState<string>('xml')
   const [arquivo, setArquivo] = useState<File | null>(null)
   const [texto, setTexto] = useState('')
@@ -57,96 +54,48 @@ export function ImportacaoPage() {
         .select('*')
         .eq('restaurante_id', restaurante!.id)
         .order('criado_em', { ascending: false })
-        .limit(50)
       if (error) throw error
       return data ?? []
     },
     refetchInterval: (q) => (q.state.data?.some((i) => i.status === 'processando') ? 3000 : false),
   })
 
-  function formatoParaArquivo(f: File): string {
-    const ext = f.name.split('.').pop()?.toLowerCase() ?? ''
-    if (ext === 'xml') return 'xml'
-    if (ext === 'pdf') return 'pdf'
-    if (['png', 'jpg', 'jpeg', 'webp'].includes(ext)) return 'imagem'
-    if (ext === 'txt' || ext === 'csv') return 'texto'
-    return 'imagem'
-  }
+  // Paginação client-side da lista
+  const POR_PAGINA = 15
+  const [pagina, setPagina] = useState(0)
+  const totalPaginas = Math.max(1, Math.ceil((importacoes?.length ?? 0) / POR_PAGINA))
+  const paginaAtual = Math.min(pagina, totalPaginas - 1)
+  const paginadas = (importacoes ?? []).slice(paginaAtual * POR_PAGINA, (paginaAtual + 1) * POR_PAGINA)
 
-  // Lote: várias fichas em um texto só, separadas por uma linha com --- (ou ***, ===).
-  // Cada trecho vira uma importação própria — a IA identifica nome e ficha de cada produto.
-  function dividirTextoEmDocumentos(txt: string): string[] {
-    return txt.split(/^\s*[-*=_~•]{3,}\s*$/m).map((p) => p.trim()).filter(Boolean)
-  }
+  // Fila de revisão: entrar em qualquer item "em_revisao" reconstrói a fila com
+  // todas as pendentes — retoma a revisão em lote de onde parou
+  const filaRevisao = (importacoes ?? []).filter((i) => i.status === 'em_revisao').map((i) => i.id)
+  const urlRevisao = (imp: Importacao) =>
+    imp.status === 'em_revisao' && filaRevisao.length > 1
+      ? `/importacoes/${imp.id}?fila=${filaRevisao.join(',')}`
+      : `/importacoes/${imp.id}`
 
   async function enviar() {
     if (!restaurante?.id) return
     const usarTexto = formato === 'texto'
     if (!usarTexto && !arquivo) { toast.error('Selecione um arquivo ou cole o texto'); return }
-    if (usarTexto && !texto.trim()) { toast.error('Cole o conteúdo da ficha/nota'); return }
+    if (usarTexto && !texto.trim()) { toast.error('Cole o conteúdo da nota'); return }
 
     setEnviando(true)
     try {
-      if (usarTexto) {
-        const docs = dividirTextoEmDocumentos(texto)
-        const ids: string[] = []
-        for (const doc of docs) {
-          const { data: imp, error } = await supabase
-            .from('importacoes')
-            .insert({
-              restaurante_id: restaurante.id,
-              tipo: tipo as Importacao['tipo'],
-              formato: 'texto',
-              texto_original: doc,
-            })
-            .select('id')
-            .single()
-          if (error) throw error
-          ids.push(imp.id)
-        }
-        await Promise.all(ids.map(async (impId) => {
-          const { error: fnErr } = await supabase.functions.invoke('extrair-importacao', { body: { importacao_id: impId } })
-          if (fnErr) {
-            await supabase.from('importacoes').update({ status: 'erro', erro_msg: fnErr.message }).eq('id', impId)
-          }
-        }))
-        queryClient.invalidateQueries({ queryKey: ['importacoes'] })
-        toast.success(ids.length > 1 ? `${ids.length} fichas enviadas para processamento` : 'Importação enviada para processamento')
-        setDialogOpen(false)
-        resetForm()
-        if (ids.length === 1) navigate(`/importacoes/${ids[0]}`)
-        return
-      }
-
-      const fmt = formatoParaArquivo(arquivo!)
-      const { data: imp, error } = await supabase
-        .from('importacoes')
-        .insert({
-          restaurante_id: restaurante.id,
-          tipo: tipo as Importacao['tipo'],
-          formato: fmt as Importacao['formato'],
-        })
-        .select('id')
-        .single()
-      if (error) throw error
-
-      const path = `${restaurante.id}/${imp.id}/${arquivo!.name.replace(/[^\w.\-() ]/g, '_')}`
-      const up = await supabase.storage.from('importacoes').upload(path, arquivo!, { upsert: false })
-      if (up.error) throw up.error
-      const { error: upErr } = await supabase.from('importacoes').update({ arquivo_path: path }).eq('id', imp.id)
-      if (upErr) throw upErr
-
-      const { error: fnErr } = await supabase.functions.invoke('extrair-importacao', { body: { importacao_id: imp.id } })
-      if (fnErr) {
-        await supabase.from('importacoes').update({ status: 'erro', erro_msg: fnErr.message }).eq('id', imp.id)
-        throw fnErr
-      }
-
+      const ids = await enviarImportacao({
+        restauranteId: restaurante.id,
+        tipo: 'nota_fiscal',
+        formato: usarTexto ? 'texto' : 'arquivo',
+        arquivo,
+        texto,
+      })
       queryClient.invalidateQueries({ queryKey: ['importacoes'] })
-      toast.success('Importação enviada para processamento')
+      toast.success(ids.length > 1 ? `${ids.length} documentos enviados para processamento` : 'Importação enviada para processamento')
       setDialogOpen(false)
       resetForm()
-      navigate(`/importacoes/${imp.id}`)
+      if (ids.length === 1) navigate(`/importacoes/${ids[0]}`)
+      else if (ids.length > 1) navigate(`/importacoes/${ids[0]}?fila=${ids.join(',')}`)
     } catch (e) {
       toast.error(erroAmigavel(e))
     } finally {
@@ -155,17 +104,17 @@ export function ImportacaoPage() {
   }
 
   function resetForm() {
-    setTipo(tipoInicial); setFormato(tipoInicial === 'nota_fiscal' ? 'xml' : 'imagem'); setArquivo(null); setTexto('')
+    setFormato('xml'); setArquivo(null); setTexto('')
   }
 
   return (
     <div className="space-y-6">
-      <PageHeader titulo="Importações" descricao="Notas fiscais e fichas técnicas com revisão antes de salvar" icon={FileUp} acaoLabel="Nova importação" onAcao={() => { resetForm(); setDialogOpen(true) }} />
+      <PageHeader titulo="Importações" descricao="Notas fiscais e listas de insumos com revisão antes de salvar" icon={FileUp} acaoLabel="Nova importação" onAcao={() => { resetForm(); setDialogOpen(true) }} />
 
       <GlassCard padding="sm">
         <DropZone
           grande
-          titulo="Arraste uma nota ou ficha para começar"
+          titulo="Arraste uma nota fiscal ou lista de insumos para começar"
           subtitulo="XML de NF-e, foto, PDF ou imagem — a IA extrai e você revisa antes de salvar"
           onArquivo={(f) => {
             setArquivo(f)
@@ -177,9 +126,9 @@ export function ImportacaoPage() {
           <Button
             variante="fantasma"
             tamanho="sm"
-            onClick={() => { resetForm(); setTipo('ficha_produto'); setFormato('texto'); setDialogOpen(true) }}
+            onClick={() => { resetForm(); setFormato('texto'); setDialogOpen(true) }}
           >
-            <FileText className="h-4 w-4" /> ou escreva/cole a ficha em texto
+            <FileText className="h-4 w-4" /> ou escreva/cole a nota em texto
           </Button>
         </div>
       </GlassCard>
@@ -202,10 +151,10 @@ export function ImportacaoPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {importacoes.map((imp) => {
+                {paginadas.map((imp) => {
                   const st = STATUS[imp.status] ?? STATUS.erro
                   return (
-                    <TableRow key={imp.id} className="cursor-pointer" onClick={() => navigate(`/importacoes/${imp.id}`)}>
+                    <TableRow key={imp.id} className="cursor-pointer" onClick={() => navigate(urlRevisao(imp))}>
                       <TableCell className="font-medium">{TIPOS.find((t) => t.valor === imp.tipo)?.label ?? imp.tipo}</TableCell>
                       <TableCell className="uppercase text-xs text-slate-500">{imp.formato}</TableCell>
                       <TableCell className="text-sm text-slate-600">
@@ -221,7 +170,7 @@ export function ImportacaoPage() {
                       </TableCell>
                       <TableCell className="text-sm text-slate-500">{tempoRelativo(imp.criado_em)}</TableCell>
                       <TableCell className="text-right">
-                        <Button variante="fantasma" tamanho="sm" onClick={(e) => { e.stopPropagation(); navigate(`/importacoes/${imp.id}`) }}>
+                        <Button variante="fantasma" tamanho="sm" onClick={(e) => { e.stopPropagation(); navigate(urlRevisao(imp)) }}>
                           {imp.status === 'em_revisao' ? 'Revisar' : 'Ver'}
                         </Button>
                       </TableCell>
@@ -231,7 +180,21 @@ export function ImportacaoPage() {
               </TableBody>
             </Table>
           ) : (
-            <EmptyState icon={Inbox} titulo="Nenhuma importação" descricao="Importe uma nota fiscal (XML, foto ou PDF) ou uma ficha de produto para criar itens automaticamente — tudo passa por revisão antes de salvar." acaoLabel="Importar agora" onAcao={() => setDialogOpen(true)} />
+            <EmptyState icon={Inbox} titulo="Nenhuma importação" descricao="Importe uma nota fiscal (XML, foto ou PDF) ou uma lista de insumos para criar itens automaticamente — tudo passa por revisão antes de salvar." acaoLabel="Importar agora" onAcao={() => setDialogOpen(true)} />
+          )}
+          {(importacoes?.length ?? 0) > POR_PAGINA && (
+            <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3">
+              <span className="text-xs text-slate-500">
+                {paginaAtual * POR_PAGINA + 1}–{Math.min((paginaAtual + 1) * POR_PAGINA, importacoes!.length)} de {importacoes!.length}
+              </span>
+              <div className="flex items-center gap-1">
+                <Button variante="contorno" tamanho="sm" disabled={paginaAtual === 0} onClick={() => setPagina(0)} title="Primeira página">«</Button>
+                <Button variante="contorno" tamanho="sm" disabled={paginaAtual === 0} onClick={() => setPagina(paginaAtual - 1)}>Anterior</Button>
+                <span className="px-2 text-xs text-slate-500">{paginaAtual + 1} / {totalPaginas}</span>
+                <Button variante="contorno" tamanho="sm" disabled={paginaAtual >= totalPaginas - 1} onClick={() => setPagina(paginaAtual + 1)}>Próxima</Button>
+                <Button variante="contorno" tamanho="sm" disabled={paginaAtual >= totalPaginas - 1} onClick={() => setPagina(totalPaginas - 1)} title="Última página">»</Button>
+              </div>
+            </div>
           )}
         </div>
       </GlassCard>
@@ -241,19 +204,9 @@ export function ImportacaoPage() {
           <DialogHeader><DialogTitle>Nova importação</DialogTitle></DialogHeader>
           <div className="space-y-4">
             <div className="space-y-1.5">
-              <Label>Tipo de documento</Label>
-              <Select value={tipo} onChange={(e) => { setTipo(e.target.value); setFormato(e.target.value === 'nota_fiscal' ? 'xml' : 'imagem'); setArquivo(null) }}>
-                {TIPOS.map((t) => <option key={t.valor} value={t.valor}>{t.label}</option>)}
-              </Select>
-            </div>
-
-            <div className="space-y-1.5">
               <Label>Formato</Label>
-              <div className="grid grid-cols-2 gap-2">
-                {(tipo === 'nota_fiscal'
-                  ? [{ v: 'xml', l: 'XML NF-e', icon: FileCode }, { v: 'imagem', l: 'Foto/PDF', icon: ImageIcon }, { v: 'texto', l: 'Colar texto', icon: FileText }]
-                  : [{ v: 'imagem', l: 'Foto/PDF', icon: ImageIcon }, { v: 'texto', l: 'Colar texto', icon: FileText }]
-                ).map((f) => (
+              <div className="grid grid-cols-3 gap-2">
+                {[{ v: 'xml', l: 'XML NF-e', icon: FileCode }, { v: 'imagem', l: 'Foto/PDF', icon: ImageIcon }, { v: 'texto', l: 'Colar texto', icon: FileText }].map((f) => (
                   <button key={f.v} type="button" onClick={() => { setFormato(f.v); setArquivo(null) }}
                     className={`flex items-center gap-2 rounded-lg border px-3 py-2.5 text-sm font-medium transition-colors ${formato === f.v ? 'border-verde-700 bg-verde-50 text-verde-900' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}>
                     <f.icon className="h-4 w-4" /> {f.l}
@@ -267,7 +220,7 @@ export function ImportacaoPage() {
                 arquivo={arquivo}
                 onArquivo={(f) => { setArquivo(f); setFormato(formatoParaArquivo(f)) }}
                 aceitar={formato === 'xml' ? '.xml,text/xml' : formato === 'pdf' ? '.pdf,application/pdf' : 'image/*,.pdf'}
-                subtitulo={tipo === 'nota_fiscal' && formato === 'xml' ? 'XML da NF-e (.xml)' : 'Imagem ou PDF (máx. 20 MB)'}
+                subtitulo={formato === 'xml' ? 'XML da NF-e (.xml)' : 'Imagem ou PDF da nota (máx. 20 MB)'}
               />
             ) : (
               <div className="space-y-1.5">
@@ -276,14 +229,12 @@ export function ImportacaoPage() {
                   rows={8}
                   value={texto}
                   onChange={(e) => setTexto(e.target.value)}
-                  placeholder={tipo === 'nota_fiscal' ? 'Cole aqui os dados da nota fiscal em texto…' : 'Cole aqui a ficha técnica em texto…'}
+                  placeholder="Cole aqui os dados da nota fiscal ou da lista de insumos em texto…"
                   className="font-mono text-xs"
                 />
-                {tipo !== 'nota_fiscal' && (
-                  <p className="text-xs text-slate-500">
-                    Para importar várias fichas de uma vez, cole todas juntas separando cada uma com uma linha <code className="rounded bg-slate-100 px-1">---</code>. Cada ficha vira uma importação própria.
-                  </p>
-                )}
+                <p className="text-xs text-slate-500">
+                  Várias notas/listas em um texto só: separe cada uma com uma linha <code className="rounded bg-slate-100 px-1">---</code>.
+                </p>
               </div>
             )}
           </div>
