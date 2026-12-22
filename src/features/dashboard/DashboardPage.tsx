@@ -4,19 +4,18 @@ import { useNavigate } from 'react-router-dom'
 import { motion } from 'motion/react'
 import {
   TrendingUp, TrendingDown, AlertTriangle, Package,
-  UtensilsCrossed, CircleAlert, BadgePercent, BarChart3, Activity,
+  UtensilsCrossed, CircleAlert, BadgePercent, Activity,
   Sparkles, RefreshCw, FileUp, FileText, Receipt, PackagePlus,
   CheckCircle2, XCircle, Store,
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useRestaurante } from '@/hooks/useRestaurante'
 import { useAuth } from '@/lib/auth'
-import { GlassCard, GlassPanel, KpiCard, DeltaArrow, AnimatedButton } from '@/components/glass'
+import { GlassCard, GlassPanel, KpiCard, AnimatedButton } from '@/components/glass'
 import { EVENTO_ABRIR_ASSISTENTE } from '@/components/ai/AiChatPanel'
 import { Badge } from '@/components/ui/badge'
 import { toast } from 'sonner'
 import { moeda, percentual, tempoRelativo, statusProdutoLabel } from '@/lib/formatadores'
-import { curvaABC } from '@/lib/calculos'
 
 type Kpis = {
   restaurante_id: string | null
@@ -37,7 +36,6 @@ type ProdutoView = {
   status: string | null; categoria_id: string | null
 }
 
-type InsumoRow = { id: string; nome: string; custo_unitario: number | null; preco_compra: number | null; qtd_por_embalagem: number | null; fator_correcao: number | null }
 type Variacao = { insumo_id: string | null; nome: string | null; variacao_pct: number | null; custo_unitario: number | null; preco_atualizado_em: string | null }
 type Desatualizado = { insumo_id: string | null; nome: string | null; dias_sem_atualizar: number | null }
 type Atividade = { id: string; tipo: string; titulo: string; detalhes: Record<string, unknown> | null; criado_em: string }
@@ -125,15 +123,6 @@ export function DashboardPage() {
     },
   })
 
-  const { data: insumos } = useQuery({
-    queryKey: ['insumos-custo', rid],
-    enabled: Boolean(rid),
-    queryFn: async (): Promise<InsumoRow[]> => {
-      const { data } = await supabase.from('insumos').select('id, nome, custo_unitario, preco_compra, qtd_por_embalagem, fator_correcao').eq('restaurante_id', rid!).eq('ativo', true)
-      return data ?? []
-    },
-  })
-
   const { data: variacoes } = useQuery({
     queryKey: ['insumos-variacao', rid],
     enabled: Boolean(rid),
@@ -212,12 +201,6 @@ export function DashboardPage() {
     .filter((p) => p.status === 'ok' && (p.desconto_max_seguro_pct ?? 0) > 0)
     .sort((a, b) => (b.desconto_max_seguro_pct ?? 0) - (a.desconto_max_seguro_pct ?? 0))
     .slice(0, 5)
-
-  const curva = curvaABC(
-    (insumos ?? [])
-      .map((i) => ({ ...i, valor: (i.preco_compra ?? 0) * (i.qtd_por_embalagem ?? 1) * (i.fator_correcao ?? 1) }))
-      .filter((i) => i.valor > 0)
-  ).slice(0, 8)
 
   const margemCategoria = (() => {
     const map = new Map<string, { soma: number; n: number }>()
@@ -504,60 +487,6 @@ export function DashboardPage() {
               </GlassCard>
             </motion.div>
 
-            <div className="grid gap-4 md:grid-cols-2">
-              <motion.div variants={item}>
-                <GlassCard className="h-full">
-                  <div className="mb-2 flex items-center justify-between">
-                    <h3 className="flex items-center gap-2 text-sm font-semibold text-verde-950">
-                      <BarChart3 className="h-4 w-4 text-verde-700" /> Curva ABC de insumos
-                    </h3>
-                    <button className="text-xs font-medium text-verde-800 hover:underline" onClick={() => navigate('/insumos')}>Ver insumos</button>
-                  </div>
-                  {curva.length > 0 ? (
-                    <div className="divide-y divide-slate-200/50">
-                      {curva.map((i) => (
-                        <div key={i.id} className="flex items-center justify-between py-2.5">
-                          <div className="flex items-center gap-2">
-                            <Badge tom={i.classe === 'A' ? 'verde' : i.classe === 'B' ? 'ambar' : 'padrao'}>{i.classe}</Badge>
-                            <p className="text-sm font-medium">{i.nome}</p>
-                          </div>
-                          <div className="text-right">
-                            <p className="text-sm font-semibold tnum">{moeda(i.valor)}</p>
-                            <p className="text-xs text-slate-500">até {i.pctAcumulado.toFixed(0)}%</p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="py-6 text-center text-sm text-slate-500">Cadastre insumos para ver a curva ABC.</p>
-                  )}
-                </GlassCard>
-              </motion.div>
-
-              <motion.div variants={item}>
-                <GlassCard className="h-full">
-                  <div className="mb-2 flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-verde-950">Variação de insumos</h3>
-                    <button className="text-xs font-medium text-verde-800 hover:underline" onClick={() => navigate('/insumos')}>Ver todos</button>
-                  </div>
-                  {variacoes && variacoes.length > 0 ? (
-                    <div className="divide-y divide-slate-200/50">
-                      {variacoes.map((v) => (
-                        <div key={v.insumo_id} className="flex items-center justify-between py-2.5">
-                          <div>
-                            <p className="text-sm font-medium">{v.nome}</p>
-                            <p className="text-xs text-slate-500">{tempoRelativo(v.preco_atualizado_em)}</p>
-                          </div>
-                          <DeltaArrow delta={v.variacao_pct} />
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="py-6 text-center text-sm text-slate-500">Sem variações registradas.</p>
-                  )}
-                </GlassCard>
-              </motion.div>
-            </div>
           </div>
 
           {/* live feed + desatualizados */}

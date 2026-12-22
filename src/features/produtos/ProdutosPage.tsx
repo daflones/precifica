@@ -34,6 +34,7 @@ const STATUS_LABEL: Record<string, { label: string; cor: string }> = {
   inviavel: { label: 'Meta inviável', cor: 'bg-red-100 text-red-700' },
   dados_incompletos: { label: 'Dados incompletos', cor: 'bg-ambar-100 text-ambar-700' },
   sem_ficha: { label: 'Sem ficha', cor: 'bg-slate-100 text-slate-600' },
+  sem_custo: { label: 'Sem custo', cor: 'bg-slate-100 text-slate-600' },
   sem_preco: { label: 'Sem preço', cor: 'bg-ambar-100 text-ambar-700' },
 }
 export function statusLabel(s: string | null) {
@@ -463,6 +464,7 @@ function ProdutoDetalhe({ id }: { id: string }) {
   const [textoImport, setTextoImport] = useState('')
   const [enviandoImp, setEnviandoImp] = useState(false)
   const [precoEdit, setPrecoEdit] = useState<string | null>(null)
+  const [custoBebida, setCustoBebida] = useState<string | null>(null)
   const [editOpen, setEditOpen] = useState(false)
   const [formEdit, setFormEdit] = useState({ nome: '', categoria_id: '', descricao: '', rendimento_porcoes: '1', ativo: true })
   const [canalSel, setCanalSel] = useState<string | null>(null) // null = canal base ("Geral")
@@ -916,6 +918,24 @@ function ProdutoDetalhe({ id }: { id: string }) {
     onError: (e) => toast.error(erroAmigavel(e)),
   })
 
+  const salvarCustoManual = useMutation({
+    mutationFn: async (valor: string) => {
+      const { error } = await supabase
+        .from('produtos')
+        .update({ custo_manual: valor.trim() === '' ? null : (parseMoedaBR(valor) ?? null) })
+        .eq('id', id)
+      if (error) throw error
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['produto', id] })
+      queryClient.invalidateQueries({ queryKey: ['produto-motor', id] })
+      queryClient.invalidateQueries({ queryKey: ['produtos-precificacao'] })
+      setCustoBebida(null)
+      toast.success('Custo atualizado')
+    },
+    onError: (e) => toast.error(erroAmigavel(e)),
+  })
+
   const salvarCategoria = useMutation({
     mutationFn: async (categoriaId: string) => {
       const { error } = await supabase
@@ -981,8 +1001,20 @@ function ProdutoDetalhe({ id }: { id: string }) {
   const precoPraticadoCanal = linha?.preco_praticado ?? produto.preco_praticado ?? 0
   const precoPraticado = precoEdit != null ? parseMoedaBR(precoEdit) : precoPraticadoCanal
   const incompleto = (linha?.itens_sem_custo ?? 0) > 0
-  const statusReal =
-    (itens?.length ?? 0) === 0
+  const ehBebida = produto.tipo === 'bebida'
+  const statusReal: string = ehBebida
+    ? (produto.custo_manual ?? 0) > 0
+      ? statusProdutoV2({
+          qtdItens: 1,
+          itensSemCusto: 0,
+          precoPraticado,
+          pMeta: linha?.p_meta ?? null,
+          pMin: linha?.p_min ?? null,
+          metaInviavel: linha?.meta_inviavel ?? false,
+          configInvalida: linha?.config_invalida ?? false,
+        })
+      : 'sem_custo'
+    : (itens?.length ?? 0) === 0
       ? 'sem_ficha'
       : statusProdutoV2({
           qtdItens: linha?.qtd_itens ?? itens?.length ?? 0,
@@ -1020,7 +1052,9 @@ function ProdutoDetalhe({ id }: { id: string }) {
     <div className="space-y-6">
       <div className="flex items-center gap-3">
         <Button variante="fantasma" tamanho="sm" onClick={() => navigate(produto.tipo === 'drink' ? '/drinks' : produto.tipo === 'bebida' ? '/bebidas' : '/produtos')}><ArrowLeft className="h-4 w-4" /> Voltar</Button>
-        <AnimatedButton variante="secundario" tamanho="sm" glow onClick={() => setImportarOpen(true)}><Upload className="h-4 w-4" /> Importar ficha</AnimatedButton>
+        {produto.tipo !== 'bebida' && (
+          <AnimatedButton variante="secundario" tamanho="sm" glow onClick={() => setImportarOpen(true)}><Upload className="h-4 w-4" /> Importar ficha</AnimatedButton>
+        )}
         <Button variante="contorno" tamanho="sm" onClick={abrirEdicao}><Pencil className="h-4 w-4" /> Editar</Button>
       </div>
       <PageHeader
@@ -1045,6 +1079,25 @@ function ProdutoDetalhe({ id }: { id: string }) {
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="lg:col-span-2 space-y-4">
+          {ehBebida ? (
+            <GlassCard>
+              <h3 className="mb-3 text-sm font-semibold text-verde-950">Custo</h3>
+              <p className="mb-3 text-[11px] leading-snug text-slate-500">
+                Bebidas não usam ficha técnica — informe o custo por unidade vendida.
+              </p>
+              <div className="flex max-w-xs items-center gap-3">
+                <Label className="shrink-0">Custo (R$)</Label>
+                <Input
+                  inputMode="decimal"
+                  placeholder="0,00"
+                  value={custoBebida ?? (produto.custo_manual != null ? String(produto.custo_manual).replace('.', ',') : '')}
+                  onChange={(e) => setCustoBebida(e.target.value)}
+                  onBlur={() => { if (custoBebida != null) salvarCustoManual.mutate(custoBebida) }}
+                  onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+                />
+              </div>
+            </GlassCard>
+          ) : (
           <GlassCard>
             <h3 className="mb-3 text-sm font-semibold text-verde-950">Ficha técnica</h3>
             <div className="space-y-4">
@@ -1232,6 +1285,7 @@ function ProdutoDetalhe({ id }: { id: string }) {
               </div>
             </div>
           </GlassCard>
+          )}
 
           <GlassCard>
             <h3 className="mb-1 text-sm font-semibold text-verde-950">Outros custos</h3>

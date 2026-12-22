@@ -56,7 +56,8 @@ export function BebidasPage() {
   const bebidas = useMemo(() => (produtos ?? []).filter((p) => p.tipo === 'bebida'), [produtos])
 
   const filtradas = useMemo(
-    () => filtro === 'sem_preco' ? bebidas.filter((p) => !p.preco_praticado) : bebidas,
+    () => filtro === 'sem_custo' ? bebidas.filter((p) => p.status === 'sem_custo')
+      : filtro === 'sem_preco' ? bebidas.filter((p) => !p.preco_praticado) : bebidas,
     [bebidas, filtro],
   )
 
@@ -274,6 +275,7 @@ export function BebidasPage() {
           onChange={setFiltro}
           segmentos={[
             { valor: 'todas', rotulo: 'Todas', contador: bebidas.length },
+            { valor: 'sem_custo', rotulo: 'Sem custo', contador: bebidas.filter((p) => p.status === 'sem_custo').length },
             { valor: 'sem_preco', rotulo: 'Sem preço', contador: bebidas.filter((p) => !p.preco_praticado).length },
           ]}
         />
@@ -315,6 +317,7 @@ export function BebidasPage() {
                   <TableRow>
                     <TableHead>Bebida</TableHead>
                     <TableHead title="Custo por unidade — editável; se a bebida tiver ficha técnica, o custo vem da ficha">Custo</TableHead>
+                    <TableHead title="Custo direto + despesas variáveis e fixas rateadas sobre o preço praticado">Custo final</TableHead>
                     <TableHead>Preço praticado</TableHead>
                     <TableHead>Preço sugerido</TableHead>
                     <TableHead title="Preço sugerido / custo direto">Markup</TableHead>
@@ -374,6 +377,11 @@ export function BebidasPage() {
                             </button>
                           )}
                         </TableCell>
+                        <TableCell>
+                          <span className="text-slate-600" title="Custo direto + variáveis + fixas no preço praticado">
+                            {(p.custo_porcao ?? 0) > 0 && p.custo_final != null ? moeda(p.custo_final) : '—'}
+                          </span>
+                        </TableCell>
                         <TableCell onClick={(e) => e.stopPropagation()}>
                           {modoPrecos ? (
                             <Input
@@ -412,8 +420,8 @@ export function BebidasPage() {
                         </TableCell>
                         <TableCell>
                           <div className="flex items-center gap-1.5">
-                            <span className="font-semibold text-verde-800">{p.preco_sugerido ? moeda(p.preco_sugerido) : '—'}</span>
-                            {p.preco_sugerido != null && (
+                            <span className="font-semibold text-verde-800">{(p.custo_porcao ?? 0) > 0 && p.preco_sugerido != null ? moeda(p.preco_sugerido) : '—'}</span>
+                            {(p.custo_porcao ?? 0) > 0 && p.preco_sugerido != null && (
                               <button
                                 type="button"
                                 className="rounded-md bg-verde-800/10 px-1.5 py-0.5 text-[10px] font-medium text-verde-800 ring-1 ring-verde-800/20 hover:bg-verde-800/20"
