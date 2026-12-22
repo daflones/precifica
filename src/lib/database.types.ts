@@ -2127,6 +2127,7 @@ export type Database = {
           categoria_id: string | null
           config_invalida: boolean | null
           f_unitaria: number | null
+          fixa_pct: number | null
           g: number | null
           itens_sem_custo: number | null
           k_unidade: number | null
@@ -2166,6 +2167,7 @@ export type Database = {
           config_invalida: boolean | null
           custo_total_no_preco: number | null
           f_unitaria: number | null
+          fixa_pct: number | null
           g: number | null
           itens_sem_custo: number | null
           k_unidade: number | null

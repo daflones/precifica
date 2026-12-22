@@ -968,6 +968,7 @@ function ProdutoDetalhe({ id }: { id: string }) {
     ? {
         c: linha.c_direto ?? 0,
         f: linha.f_unitaria ?? 0,
+        fPct: linha.fixa_pct ?? null,
         u: linha.u_unidade ?? 0,
         k: linha.k_unidade ?? 0,
         vPct: (linha.v ?? 0) * 100,
@@ -1395,7 +1396,7 @@ function ProdutoDetalhe({ id }: { id: string }) {
             )}
             {linha?.rateio_fonte === 'provisorio' && (
               <p className="text-[11px] leading-snug text-slate-400" title="Sem cenário de referência, as despesas fixas são rateadas proporcionalmente ao preço de referência.">
-                Rateio de despesas fixas <strong>provisório</strong> — crie um cenário de projeção principal para validar as metas de {META_LUCRO_PADRAO}%/{MARGEM_MIN_PADRAO}% no mês.
+                Rateio de despesas fixas <strong>provisório</strong> — em Projeção, marque um cenário como referência (★) e inclua este produto nele para validar as metas de {META_LUCRO_PADRAO}%/{MARGEM_MIN_PADRAO}% no mês.
               </p>
             )}
 
@@ -1587,7 +1588,7 @@ function ProdutoDetalhe({ id }: { id: string }) {
                 {outrosCanais.map((r) => {
                   const editando = editCanalPreco?.canalId === r.canal_id
                   const resC = resultadoNoPreco(
-                    { c: r.c_direto ?? 0, f: r.f_unitaria ?? 0, u: r.u_unidade ?? 0, k: r.k_unidade ?? 0, vPct: (r.v ?? 0) * 100, tPct: (r.t ?? 0) * 100 },
+                    { c: r.c_direto ?? 0, f: r.f_unitaria ?? 0, fPct: r.fixa_pct ?? null, u: r.u_unidade ?? 0, k: r.k_unidade ?? 0, vPct: (r.v ?? 0) * 100, tPct: (r.t ?? 0) * 100 },
                     r.preco_praticado ?? 0,
                   )
                   const estC = statusProdutoV2({

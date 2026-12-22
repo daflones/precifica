@@ -148,8 +148,10 @@ export function curvaABC<T extends { valor: number }>(
 
 // ============================================================================
 // MOTOR FINANCEIRO V2 — espelho de vw_produto_motor / vw_produto_motor_calc
-// B = C + F + U + K ; t = V + T ; Pmeta = B/(1-t-M) ; Pmin = B/(1-t-Mmin)
-// Peq = B/(1-t) ; Pcmv = C/G ; Psugerido = max(Pmeta, Pcmv)
+// B = C + F + U + K ; t = V + T
+// Cenário (F em R$ por unidade):  P = B / (1 − t − M)
+// Provisório (F% do preço):       P = (C + U + K) / (1 − t − F% − M)
+// Peq = mesmo divisor sem M ; Pcmv = C/G ; Psugerido = max(Pmeta, Pcmv) → ,90
 // Metas globais (decisão do proprietário): M=20%, Mmin=12% — único ponto no TS;
 // no banco, default das colunas restaurantes.meta_lucro_pct / margem_min_pct.
 // ============================================================================
@@ -170,8 +172,11 @@ export function arredPreco90(p: number): number {
 export interface MotorEntrada {
   /** C: custo direto por porção já filtrado pelo canal */
   c: number
-  /** F: despesas fixas rateadas por unidade (cenário de referência ou provisório) */
+  /** F: despesas fixas rateadas por unidade (cenário de referência ou provisório no preço atual) */
   f: number
+  /** Rateio provisório: fixas como % do preço (pontos percentuais, = df_pct).
+   *  Quando definido, substitui F na formação das referências e no resultado por preço. */
+  fPct?: number | null
   /** U: despesas variáveis em R$ por unidade */
   u?: number
   /** K: custos por pedido atribuídos à unidade */
@@ -209,13 +214,16 @@ export function motorPrecificacao(e: MotorEntrada): MotorResultado {
   const m = (e.mPct ?? META_LUCRO_PADRAO) / 100
   const mmin = (e.mminPct ?? MARGEM_MIN_PADRAO) / 100
   const g = e.cmvMetaPct ? e.cmvMetaPct / 100 : 0
+  const fPct = (e.fPct ?? 0) / 100
   const b = e.c + e.f + u + k
+  // provisório: fixa sai do numerador (R$) e entra no divisor (% do preço)
+  const bRef = e.fPct != null ? e.c + u + k : b
   const configInvalida = mmin > m || mmin <= 0
-  const metaInviavel = 1 - v - t - mmin <= 0
-  const div = (den: number) => (den > 0 ? ceilCentavos(b / den) : null)
-  const pMeta = div(1 - v - t - m)
-  const pMin = div(1 - v - t - mmin)
-  const pEq = div(1 - v - t)
+  const metaInviavel = 1 - v - t - fPct - mmin <= 0
+  const div = (den: number) => (den > 0 ? ceilCentavos(bRef / den) : null)
+  const pMeta = div(1 - v - t - fPct - m)
+  const pMin = div(1 - v - t - fPct - mmin)
+  const pEq = div(1 - v - t - fPct)
   const pCmv = g > 0 && e.c > 0 ? ceilCentavos(e.c / g) : null
   const pSugerido =
     configInvalida || metaInviavel
@@ -241,9 +249,10 @@ export function resultadoNoPreco(e: MotorEntrada, preco: number): ResultadoNoPre
   const u = e.u ?? 0
   const k = e.k ?? 0
   const t = ((e.vPct ?? 0) + (e.tPct ?? 0)) / 100
-  const b = e.c + e.f + u + k
+  const fixas = e.fPct != null ? (preco * e.fPct) / 100 : e.f
+  const b = e.c + fixas + u + k
   const mc = preco - e.c - u - k - preco * t
-  const lucroEstimado = mc - e.f
+  const lucroEstimado = mc - fixas
   return {
     custoTotal: b + preco * t,
     mc,
@@ -275,7 +284,7 @@ export function composicaoPreco(e: MotorEntrada, preco: number): ComposicaoPreco
   const r2 = (v: number) => Math.round(v * 100) / 100
   const preco2 = r2(preco)
   const ingredientes = r2(e.c)
-  const fixas = r2(e.f)
+  const fixas = r2(e.fPct != null ? (preco * e.fPct) / 100 : e.f)
   const variaveisUnit = r2(e.u ?? 0)
   const porPedido = r2(e.k ?? 0)
   const variaveisPct = r2((preco * (e.vPct ?? 0)) / 100)

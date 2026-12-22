@@ -360,3 +360,51 @@ describe('arredPreco90 — sugerido sempre termina em ,90', () => {
     expect(Math.round(((r.pSugerido as number) % 1) * 100)).toBe(90)
   })
 })
+
+describe('rateio provisório — fixa como % do preço (migration 0019)', () => {
+  // spec: custo 49,65 · variável 21% · fixa 27,08% do preço
+  const prov = { c: 49.65, f: 40.59, fPct: 27.08, vPct: 21, mPct: 20, mminPct: 12 }
+  it('referências usam fixa no divisor (ceil em centavos)', () => {
+    const r = motorPrecificacao(prov)
+    perto(r.pMeta, 155.55)   // 49,65 / (1 − 0,21 − 0,2708 − 0,20)
+    perto(r.pMin, 124.38)    // 49,65 / (1 − 0,21 − 0,2708 − 0,12) → 124,3737 ↑
+    perto(r.pEq, 95.63)      // 49,65 / (1 − 0,21 − 0,2708)
+    expect(r.pSugerido).toBe(155.9)
+  })
+  it('sugerido aplicado mantém lucro ≥ 20%', () => {
+    const r = resultadoNoPreco(prov, 155.9)
+    expect(r.margemPct as number).toBeGreaterThanOrEqual(20)
+    perto(r.lucroEstimado, 155.9 - 49.65 - 155.9 * 0.21 - 155.9 * 0.2708, 0.01)
+  })
+  it('composição no sugerido fecha com fixa proporcional', () => {
+    const comp = composicaoPreco(prov, 155.9)
+    perto(comp.fixas, 42.22, 0.01)
+    perto(comp.ingredientes + comp.fixas + comp.variaveisPct + comp.lucroEstimado, 155.9, 0.01)
+  })
+  it('fPct = 0 (faturamento zero) equivale a f = 0', () => {
+    const a = motorPrecificacao({ ...prov, fPct: 0 })
+    const b = motorPrecificacao({ c: 49.65, f: 0, vPct: 21, mPct: 20, mminPct: 12 })
+    expect(a.pMeta).toBe(b.pMeta); expect(a.pMin).toBe(b.pMin); expect(a.pEq).toBe(b.pEq)
+  })
+  it('divisor ≤ 0 → meta inviável, sem preços', () => {
+    const r = motorPrecificacao({ c: 10, f: 0, fPct: 60, vPct: 21, tPct: 10, mPct: 20, mminPct: 12 })
+    expect(r.metaInviavel).toBe(true)
+    expect(r.pMeta).toBeNull(); expect(r.pMin).toBeNull(); expect(r.pSugerido).toBeNull()
+  })
+})
+
+describe('rateio cenário — fixa em R$ por unidade (inalterado)', () => {
+  // spec: custo 12,66 · variável 21% · fixa R$ 9,19/un
+  const cen = { c: 12.66, f: 9.19, vPct: 21, mPct: 20, mminPct: 12 }
+  it('referências mantêm fixa no numerador', () => {
+    const r = motorPrecificacao(cen)
+    perto(r.pMeta, 37.04)   // 21,85 / 0,59 → 37,0339 ↑
+    perto(r.pMin, 32.62)    // 21,85 / 0,67 → 32,6119 ↑
+    perto(r.pEq, 27.66)     // 21,85 / 0,79
+    expect(r.pSugerido).toBe(37.9)
+  })
+  it('sugerido aplicado mantém lucro ≥ 20%', () => {
+    const r = resultadoNoPreco(cen, 37.9)
+    expect(r.margemPct as number).toBeGreaterThanOrEqual(20)
+  })
+})
