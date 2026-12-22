@@ -303,20 +303,20 @@ export function DashboardPage() {
 
       {/* financeiro + IA */}
       <motion.div variants={item} className="grid gap-4 lg:grid-cols-3">
-        <GlassCard className="grid grid-cols-3 gap-3">
-          <button onClick={() => navigate('/despesas')} className="rounded-2xl p-3 text-left transition-colors hover:bg-white/50">
+        <GlassCard className="grid grid-cols-[1.7fr_1fr_1fr] gap-3">
+          <button onClick={() => navigate('/despesas')} className="min-w-0 rounded-2xl p-3 text-left transition-colors hover:bg-white/50">
             <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Faturamento</p>
-            <p className="mt-1 text-xl font-bold text-verde-950 tnum">{moeda(indices?.faturamento_medio_mensal)}</p>
+            <p className="mt-1 whitespace-nowrap text-lg font-bold text-verde-950 tnum">{moeda(indices?.faturamento_medio_mensal)}</p>
             <p className="text-[11px] text-slate-500">médio/mês</p>
           </button>
-          <button onClick={() => navigate('/despesas')} className="rounded-2xl p-3 text-left transition-colors hover:bg-white/50">
+          <button onClick={() => navigate('/despesas')} className="min-w-0 rounded-2xl p-3 text-left transition-colors hover:bg-white/50">
             <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">DF%</p>
-            <p className="mt-1 text-xl font-bold text-verde-950 tnum">{percentual(indices?.df_pct)}</p>
+            <p className="mt-1 whitespace-nowrap text-xl font-bold text-verde-950 tnum">{percentual(indices?.df_pct)}</p>
             <p className="text-[11px] text-slate-500">despesas fixas</p>
           </button>
-          <button onClick={() => navigate('/despesas')} className="rounded-2xl p-3 text-left transition-colors hover:bg-white/50">
+          <button onClick={() => navigate('/despesas')} className="min-w-0 rounded-2xl p-3 text-left transition-colors hover:bg-white/50">
             <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Markup base</p>
-            <p className="mt-1 text-xl font-bold text-ambar-600 tnum">{indices?.markup_base ? `${Number(indices.markup_base).toFixed(2)}×` : '—'}</p>
+            <p className="mt-1 whitespace-nowrap text-xl font-bold text-ambar-600 tnum">{indices?.markup_base ? `${Number(indices.markup_base).toFixed(2)}×` : '—'}</p>
             <p className="text-[11px] text-slate-500">meta {percentual(indices?.meta_lucro_pct)}</p>
           </button>
           {cenarioPrincipal && (
