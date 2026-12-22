@@ -38,6 +38,7 @@ export function ProjecaoPage() {
   const [form, setForm] = useState({ nome: '', observacao: '' })
   const [novoItem, setNovoItem] = useState({ produto_id: '', quantidade: '10', canal_id: '', preco_simulado: '' })
   const [editPreco, setEditPreco] = useState<{ id: string; valor: string } | null>(null)
+  const [editQtd, setEditQtd] = useState<{ id: string; valor: string } | null>(null)
 
   const { data: resumos, isLoading } = useQuery({
     queryKey: ['cenarios-resumo', restaurante?.id],
@@ -118,20 +119,55 @@ export function ProjecaoPage() {
       if (!selecionado || !novoItem.produto_id) throw new Error('Selecione um produto')
       const qtd = parseMoedaBR(novoItem.quantidade)
       if (qtd <= 0) throw new Error('Quantidade inválida')
+      const canalId = novoItem.canal_id || null
+      let busca = supabase.from('cenario_itens')
+        .select('id, quantidade')
+        .eq('cenario_id', selecionado)
+        .eq('produto_id', novoItem.produto_id)
+      busca = canalId ? busca.eq('canal_id', canalId) : busca.is('canal_id', null)
+      const { data: existente } = await busca.maybeSingle()
+      if (existente) {
+        const { error } = await supabase.from('cenario_itens')
+          .update({ quantidade: Number(existente.quantidade) + qtd })
+          .eq('id', existente.id)
+        if (error) throw error
+        return 'somado' as const
+      }
       const { error } = await supabase.from('cenario_itens').insert({
         restaurante_id: restaurante!.id,
         cenario_id: selecionado,
         produto_id: novoItem.produto_id,
         quantidade: qtd,
-        canal_id: novoItem.canal_id || null,
+        canal_id: canalId,
         preco_simulado: novoItem.preco_simulado ? parseMoedaBR(novoItem.preco_simulado) : null,
       })
       if (error) throw error
+      return 'novo' as const
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       invalidar()
       setNovoItem({ produto_id: '', quantidade: '10', canal_id: '', preco_simulado: '' })
-      toast.success('Item adicionado')
+      toast.success(res === 'somado' ? 'Produto já estava no cenário — quantidade somada' : 'Item adicionado')
+    },
+    onError: (e) => toast.error(erroAmigavel(e)),
+  })
+
+  const marcarPrincipal = useMutation({
+    mutationFn: async ({ id, principal }: { id: string; principal: boolean }) => {
+      if (principal) {
+        const { error } = await supabase.from('cenarios_projecao').update({ principal: false }).eq('restaurante_id', restaurante!.id)
+        if (error) throw error
+      }
+      const { error } = await supabase.from('cenarios_projecao').update({ principal }).eq('id', id)
+      if (error) throw error
+    },
+    onSuccess: (_d, v) => {
+      invalidar()
+      queryClient.invalidateQueries({ queryKey: ['produto-motor'] })
+      queryClient.invalidateQueries({ queryKey: ['produtos-precificacao'] })
+      toast.success(v.principal
+        ? 'Cenário definido como referência — o rateio de fixas dos produtos inclusos passa a ser real'
+        : 'Referência removida — rateio de fixas volta ao provisório')
     },
     onError: (e) => toast.error(erroAmigavel(e)),
   })
@@ -152,6 +188,17 @@ export function ProjecaoPage() {
       if (error) throw error
     },
     onSuccess: () => { invalidar(); setEditPreco(null) },
+    onError: (e) => toast.error(erroAmigavel(e)),
+  })
+
+  const salvarQtd = useMutation({
+    mutationFn: async ({ id, valor }: { id: string; valor: string }) => {
+      const qtd = parseMoedaBR(valor)
+      if (qtd <= 0) throw new Error('Quantidade deve ser maior que zero')
+      const { error } = await supabase.from('cenario_itens').update({ quantidade: qtd }).eq('id', id)
+      if (error) throw error
+    },
+    onSuccess: () => { invalidar(); setEditQtd(null) },
     onError: (e) => toast.error(erroAmigavel(e)),
   })
 
@@ -197,7 +244,17 @@ export function ProjecaoPage() {
               <div className="pb-2">
                 <div className="flex items-center justify-between">
                   <h3 className="text-base font-semibold text-verde-950">{r.nome}</h3>
-                  {r.principal && <Badge tom="verde"><Star className="h-3 w-3" /> Principal</Badge>}
+                  <div className="flex items-center gap-1.5">
+                    {r.principal && <Badge tom="verde">Referência</Badge>}
+                    <button
+                      type="button"
+                      title={r.principal ? 'Cenário de referência do rateio de fixas — clique para desmarcar' : 'Definir como cenário de referência (rateio de fixas nos produtos)'}
+                      className="rounded-md p-1 hover:bg-white/70"
+                      onClick={(e) => { e.stopPropagation(); marcarPrincipal.mutate({ id: r.cenario_id!, principal: !r.principal }) }}
+                    >
+                      <Star className={`h-4 w-4 ${r.principal ? 'fill-amber-400 text-amber-500' : 'text-slate-300 hover:text-amber-400'}`} />
+                    </button>
+                  </div>
                 </div>
               </div>
               <div className="space-y-1.5 text-sm">
@@ -241,7 +298,32 @@ export function ProjecaoPage() {
                     <TableRow key={it.id}>
                       <TableCell className="font-medium">{nomeProduto(it.produto_id)}</TableCell>
                       <TableCell className="text-sm text-slate-500">{canais?.find((c) => c.id === it.canal_id)?.nome ?? 'Padrão'}</TableCell>
-                      <TableCell>{numero(it.quantidade)}</TableCell>
+                      <TableCell>
+                        {editQtd?.id === it.id ? (
+                          <Input
+                            className="h-8 w-28"
+                            inputMode="decimal"
+                            autoFocus
+                            value={editQtd.valor}
+                            onChange={(e) => setEditQtd({ id: it.id, valor: e.target.value })}
+                            onBlur={() => salvarQtd.mutate(editQtd)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') salvarQtd.mutate(editQtd)
+                              if (e.key === 'Escape') setEditQtd(null)
+                            }}
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            className="group inline-flex items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-slate-100"
+                            title="Quantidade projetada no mês — clique para editar"
+                            onClick={() => setEditQtd({ id: it.id, valor: String(it.quantidade ?? '').replace('.', ',') })}
+                          >
+                            <span className="text-slate-700">{numero(it.quantidade)}</span>
+                            <Pencil className="h-3 w-3 text-slate-400 group-hover:text-slate-600" />
+                          </button>
+                        )}
+                      </TableCell>
                       <TableCell>
                         {editPreco?.id === it.id ? (
                           <Input

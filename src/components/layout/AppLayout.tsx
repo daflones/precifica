@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
-import { AnimatePresence, motion } from 'motion/react'
+import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { GlassSurface } from '@/components/glass'
 import { FloatingSidebar, SidebarMobile } from './FloatingSidebar'
 import { Topbar } from './Topbar'
@@ -44,18 +44,13 @@ export function AppLayout() {
       >
         <Topbar onAbrirBusca={() => setBuscaAberta(true)} onAbrirMenuMobile={() => setMenuMobile(true)} />
         <main className="relative z-10 flex-1 px-3 pb-10 pt-4 md:px-6">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={location.pathname}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ type: 'spring', stiffness: 320, damping: 32 }}
-              className="mx-auto max-w-6xl"
-            >
+          {/* Transição por CSS (key no pathname remonta e anima a entrada) —
+              sem AnimatePresence: com Outlet + lazy routes o exit podia travar e a página ficava em branco */}
+          <div key={location.pathname} className="pagina-entra mx-auto max-w-6xl">
+            <ErrorBoundary>
               <Outlet />
-            </motion.div>
-          </AnimatePresence>
+            </ErrorBoundary>
+          </div>
         </main>
       </div>
 
